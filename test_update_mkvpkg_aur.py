@@ -241,6 +241,14 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         self.assertEqual(update_mkvpkg_aur.alpm_vercmp("1.0+git", "1.0"), 1)
         self.assertEqual(update_mkvpkg_aur.alpm_vercmp("1.0-2", "1.0-2"), 0)
 
+    def test_get_elevation_cmd(self):
+        with patch('os.geteuid', return_value=0):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), [])
+        with patch('os.geteuid', return_value=1000), patch('shutil.which', return_value='/usr/bin/sudo'):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), ["sudo"])
+        with patch('os.geteuid', return_value=1000), patch('shutil.which', return_value=None):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), [])
+
     @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='')
     @patch('update_mkvpkg_aur.is_installed')
     @patch('update_mkvpkg_aur.subprocess.run')
@@ -468,8 +476,8 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         mock_alpm_vercmp.return_value = 1
 
         def run_side_effect(args, **kwargs):
-            if args[0] == "sudo":
-                raise FileNotFoundError("sudo not found")
+            if args[0] in ("sudo", "pacman"):
+                raise FileNotFoundError("command not found")
             return MagicMock(returncode=0)
 
         mock_run.side_effect = run_side_effect
