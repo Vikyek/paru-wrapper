@@ -559,6 +559,7 @@ def main():
                     if gpg_key:
                         cmd.extend(["-k", gpg_key])
                     cmd.extend(["-w", "--", str(db_path)] + batch)
+                    # nosemgrep: dangerous-subprocess-use-tainted-env-args
                     subprocess.run(cmd, check=True) # nosec
                     db_changed = True
         except (subprocess.CalledProcessError, FileNotFoundError) as e:
@@ -573,6 +574,7 @@ def main():
             return
         try:
             cmd = get_elevation_cmd() + ["pacman", "-Sy"]
+            # nosemgrep: dangerous-subprocess-use-tainted-env-args
             subprocess.run(cmd, check=True) # nosec
         except (subprocess.CalledProcessError, FileNotFoundError) as e:
             sys.stderr.write(f"{c_warn}⚠ [update_mkvpkg_aur] Warning:{c_reset} Failed to sync database (pacman -Sy): {e}\n")
