@@ -1750,6 +1750,30 @@ else
 fi
 GIT_FALLBACKS_FILE="${STATE_DIR}/git-fallbacks.tsv"
 
+# Return 0 when a target is a local package path, archive, URL, or -U/--upgrade argument
+# that must pass directly through to paru without official/AUR RPC lookups.
+_is_passthrough_target() {
+    local target="$1"
+    if [ "${is_upgrade_op:-false}" = true ]; then
+        return 0
+    fi
+    case "$target" in
+        .|..|/*|./*|../*|"~/"*|*/|*.pkg.tar|*.pkg.tar.*)
+            return 0
+            ;;
+    esac
+    if [[ "$target" =~ ^[a-zA-Z][a-zA-Z0-9+.-]*:// ]]; then
+        return 0
+    fi
+    if [[ "$target" == */*/* ]]; then
+        return 0
+    fi
+    if [[ "$target" == */* && "$target" != aur/* && ( -z "${PARU_WRAPPER_REPO:-}" || "$target" != "$PARU_WRAPPER_REPO/"* ) && -e "$target" ]]; then
+        return 0
+    fi
+    return 1
+}
+
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 # Handle initialization commands
 if [ "${1:-}" = "--init-repo" ]; then
@@ -1910,19 +1934,23 @@ split_paru_args() {
 
 # Only run orphan cleaning if we are doing a system upgrade or installing/upgrading packages.
 is_transaction=false
+is_upgrade_op=false
 if [ $# -eq 0 ]; then
     is_transaction=true
     set -- "-Syu"
 fi
 
 for arg in "$@"; do
-    if [[ "$arg" =~ ^-S[a-zA-Z]*$ ]]; then
+    if [[ "$arg" == "--" ]]; then
+        break
+    elif [[ "$arg" =~ ^-S[a-zA-Z]*$ ]]; then
         if [[ ! "$arg" =~ [silgpq] ]]; then
             is_transaction=true
             break
         fi
-    elif [[ "$arg" =~ ^-U[a-zA-Z]*$ ]]; then
+    elif [[ "$arg" =~ ^-[a-zA-Z]*U[a-zA-Z]*$ || "$arg" == "--upgrade" ]]; then
         is_transaction=true
+        is_upgrade_op=true
         break
     fi
 done
@@ -2126,6 +2154,9 @@ if [ "$is_transaction" = true ]; then
         if [ -n "${PARU_WRAPPER_REPO_DB:-}" ]; then
             REPO_DIR=$(dirname "$PARU_WRAPPER_REPO_DB")
             for pkg in "${targets[@]}"; do
+                if _is_passthrough_target "$pkg"; then
+                    continue
+                fi
                 pkg_name="${pkg#*/}"
                 echo "[paru-wrapper] Rebuild requested for '$pkg'. Purging stale binaries from $PARU_WRAPPER_REPO..." >&2
                 rm -f "$REPO_DIR/$pkg_name-"*.pkg.tar.zst "$REPO_DIR/$pkg_name-"*.pkg.tar.zst.sig 2>/dev/null || true
@@ -2139,12 +2170,20 @@ if [ "$is_transaction" = true ]; then
         fi
     fi
 
+    # Collect non-passthrough targets (exclude -U/--upgrade, local paths, .pkg.tar.* archives, URLs)
+    non_passthrough_targets=()
+    for pkg in "${targets[@]}"; do
+        if ! _is_passthrough_target "$pkg"; then
+            non_passthrough_targets+=("$pkg")
+        fi
+    done
+
     # Pre-cache official status for all target packages using a single pacman invocation
     # Performance Optimization: Offload filtering to awk and populate cache via eval
     # to eliminate slow O(N) bash while-read loop overhead.
     declare -A _official_pkgs_cache=()
-    if [ ${#targets[@]} -gt 0 ]; then
-        eval "$(LC_ALL=C pacman -Si "${targets[@]}" 2>/dev/null | awk -F '[ \t]*:[ \t]*' -v repo="$PARU_WRAPPER_REPO" '
+    if [ ${#non_passthrough_targets[@]} -gt 0 ]; then
+        eval "$(LC_ALL=C pacman -Si "${non_passthrough_targets[@]}" 2>/dev/null | awk -F '[ \t]*:[ \t]*' -v repo="$PARU_WRAPPER_REPO" '
             /^Repository/ { r=$2 }
             /^Name/ {
                 if (r != "" && r != repo) {
@@ -2169,7 +2208,7 @@ if [ "$is_transaction" = true ]; then
 
     # Pre-fetch AUR metadata in batches (strip any repo/ prefix for AUR RPC lookup)
     unofficial_targets=()
-    for pkg in "${targets[@]}"; do
+    for pkg in "${non_passthrough_targets[@]}"; do
         if ! is_official_pkg "$pkg"; then
             unofficial_targets+=("${pkg#*/}")
         fi
@@ -2192,6 +2231,10 @@ if [ "$is_transaction" = true ]; then
     fi
 
     for pkg in "${targets[@]}"; do
+        if _is_passthrough_target "$pkg"; then
+            filtered_targets+=("$pkg")
+            continue
+        fi
         if is_official_pkg "$pkg"; then
             if [ "${FORCE_REBUILD:-0}" = "1" ]; then
                 pkg_name="${pkg#*/}"
@@ -2397,8 +2440,8 @@ if [ "$is_transaction" = true ]; then
     fi
 
     # Check recorded -git fallbacks for newer upstream commits on update or rebuild runs
-    if [ "$is_system_upgrade" = true ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
-        _process_git_fallbacks_retry "${targets[@]}"
+    if [ "$is_upgrade_op" = false ] && { [ "$is_system_upgrade" = true ] || [ "${FORCE_REBUILD:-0}" = "1" ]; }; then
+        _process_git_fallbacks_retry "${non_passthrough_targets[@]}"
     fi
 
     # Update command-line arguments to exclude filtered-out local packages
@@ -2480,13 +2523,13 @@ if [ "$is_transaction" = true ]; then
                 build_deps_preserve_map["$_bd"]=1
             done
 
-            if [ ${#targets[@]} -gt 0 ]; then
-                target_repo_deps=$(LC_ALL=C pacman -Si "${targets[@]}" 2>/dev/null | _parse_si_deps || true)
+            if [ ${#non_passthrough_targets[@]} -gt 0 ]; then
+                target_repo_deps=$(LC_ALL=C pacman -Si "${non_passthrough_targets[@]}" 2>/dev/null | _parse_si_deps || true)
                 while IFS= read -r dep; do
                     [[ -n "$dep" ]] && new_deps_map["$dep"]=1
                 done <<< "$target_repo_deps"
 
-                for _t in "${targets[@]}"; do
+                for _t in "${non_passthrough_targets[@]}"; do
                     _tname="${_t#*/}"
                     if [[ -n "${_aur_makedepends_cache["$_tname"]:-}" ]]; then
                         for dep in ${_aur_makedepends_cache["$_tname"]}; do
@@ -2533,7 +2576,7 @@ if [ -n "${PARU_WRAPPER_REPO_DB:-}" ] && [ "$DRY_RUN" != true ]; then
     ensure_repo_lock_clear "$PARU_WRAPPER_REPO_DB" || true
 fi
 if [ "$is_transaction" = true ]; then
-    if [ "${FORCE_REBUILD:-0}" = "1" ] || [[ " $* " =~ " --rebuild " ]]; then
+    if [ "$is_upgrade_op" != true ] && { [ "${FORCE_REBUILD:-0}" = "1" ] || [[ " $* " =~ " --rebuild " ]]; }; then
         if [ "$DRY_RUN" = true ]; then
             msg_info "DRY RUN: would run: /usr/bin/paru --rebuild --pacman /usr/bin/pacman-wrapper $*"
             exit_code=0
