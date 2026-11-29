@@ -2724,6 +2724,114 @@ exit 0
         self.assertTrue(any(ln.startswith("gpg:--recv-keys 38DBBDC86092693E") for ln in lines), msg=lines)
         self.assertEqual(sum(1 for ln in lines if ln.startswith("makepkg:")), 2, msg=lines)
 
+    def test_upgrade_and_local_pkg_paths_skip_aur_rpc_and_passthrough(self):
+        """-U / --upgrade and local .pkg.tar.* paths or URLs never trigger AUR RPC lookups and pass straight through."""
+        trace_file = os.path.join(self.tmpdir.name, "upgrade_trace.log")
+        curl_trace = os.path.join(self.tmpdir.name, "curl_trace.log")
+        si_trace = os.path.join(self.tmpdir.name, "si_trace.log")
+        pkg_dir = os.path.join(self.tmpdir.name, "foreign", "seahorse-git")
+        os.makedirs(pkg_dir, exist_ok=True)
+        abs_pkg = os.path.join(pkg_dir, "seahorse-git-47.0.1+121+gddc7a465-1-x86_64.pkg.tar.zst")
+        with open(abs_pkg, "wb") as f:
+            f.write(b"fake-pkg")
+        rel_pkg = "local-tool-1.0-1-x86_64.pkg.tar.zst"
+        with open(os.path.join(pkg_dir, rel_pkg), "wb") as f:
+            f.write(b"fake-rel-pkg")
+
+        self._write_exec(
+            "curl",
+            f'#!/usr/bin/env bash\necho "curl:$*" >> "{curl_trace}"\nexit 6\n',
+        )
+        self._write_exec(
+            "pacman",
+            f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-Si" ]]; then
+    echo "pacman-Si:$*" >> "{si_trace}"
+fi
+exit 0
+""",
+        )
+        self._write_exec("sudo", "#!/usr/bin/env bash\nexit 0\n")
+        mock_paru = self._write_exec(
+            "mock-paru",
+            f'#!/usr/bin/env bash\necho "paru:$*" >> "{trace_file}"\nexit 0\n',
+        )
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+
+        # 1. paru -U /abs/path/to/pkg.pkg.tar.zst (even with FORCE_REBUILD=1)
+        env_force = dict(env, FORCE_REBUILD="1")
+        res_u = subprocess.run(
+            [PARU_WRAPPER_PATH, "-U", abs_pkg],
+            env=env_force,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_u.returncode, 0, msg=res_u.stderr)
+        self.assertNotIn("AUR RPC lookup failed", res_u.stderr)
+        self.assertNotIn("avoiding false 'not in AUR'", res_u.stderr)
+        self.assertNotIn("not in the AUR", res_u.stderr)
+        self.assertFalse(os.path.exists(curl_trace), msg="curl/AUR RPC should not be called for -U")
+        self.assertFalse(os.path.exists(si_trace), msg="pacman -Si should not be called for -U")
+        with open(trace_file, encoding="utf-8") as f:
+            u_lines = [ln.strip() for ln in f if ln.strip()]
+        self.assertIn(f"paru:--pacman /usr/bin/pacman-wrapper -U {abs_pkg}", u_lines)
+
+        # 2. paru --upgrade with relative archive and URL
+        with open(trace_file, "w", encoding="utf-8") as f:
+            f.write("")
+        pkg_url = "https://example.com/repo/demo-1.0-1-any.pkg.tar.zst"
+        res_up = subprocess.run(
+            [PARU_WRAPPER_PATH, "--upgrade", rel_pkg, pkg_url],
+            env=env,
+            cwd=pkg_dir,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_up.returncode, 0, msg=res_up.stderr)
+        self.assertNotIn("AUR RPC lookup failed", res_up.stderr)
+        self.assertFalse(os.path.exists(curl_trace), msg="curl/AUR RPC should not be called for --upgrade")
+        with open(trace_file, encoding="utf-8") as f:
+            up_lines = [ln.strip() for ln in f if ln.strip()]
+        self.assertIn(f"paru:--pacman /usr/bin/pacman-wrapper --upgrade {rel_pkg} {pkg_url}", up_lines)
+
+        # 3. paru -S with local ./pkg.pkg.tar.zst path skips AUR RPC and passes through
+        with open(trace_file, "w", encoding="utf-8") as f:
+            f.write("")
+        res_s_local = subprocess.run(
+            [PARU_WRAPPER_PATH, "-S", f"./{rel_pkg}"],
+            env=env,
+            cwd=pkg_dir,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_s_local.returncode, 0, msg=res_s_local.stderr)
+        self.assertFalse(os.path.exists(curl_trace), msg="curl/AUR RPC should not be called for local archive path")
+        with open(trace_file, encoding="utf-8") as f:
+            s_lines = [ln.strip() for ln in f if ln.strip()]
+        self.assertIn(f"paru:--pacman /usr/bin/pacman-wrapper -S ./{rel_pkg}", s_lines)
+
+        # 4. Normal package name is NOT treated as passthrough even if matching directory exists in cwd
+        res_helper = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f'source "{PARU_WRAPPER_PATH}"\n'
+                'is_upgrade_op=false\n'
+                '_is_passthrough_target "seahorse-git" && echo "BAD_PKG" || echo "OK_PKG"\n'
+                '_is_passthrough_target "aur/seahorse-git" && echo "BAD_AUR" || echo "OK_AUR"\n'
+                '_is_passthrough_target "extra/firefox" && echo "BAD_REPO" || echo "OK_REPO"\n'
+                f'_is_passthrough_target "{abs_pkg}" && echo "OK_ABS" || echo "BAD_ABS"\n',
+            ],
+            env=env,
+            cwd=os.path.join(self.tmpdir.name, "foreign"),
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res_helper.returncode, 0, msg=res_helper.stderr)
+        self.assertEqual(res_helper.stdout.strip().splitlines(), ["OK_PKG", "OK_AUR", "OK_REPO", "OK_ABS"])
+
 
 if __name__ == "__main__":
     unittest.main()
