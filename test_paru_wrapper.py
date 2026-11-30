@@ -2833,5 +2833,39 @@ exit 0
         self.assertEqual(res_helper.stdout.strip().splitlines(), ["OK_PKG", "OK_AUR", "OK_REPO", "OK_ABS"])
 
 
+    def test_namcap_preflight_warns_or_blocks_by_mode(self):
+        """Namcap findings are visible in warn mode and block strict mode."""
+        build_dir = os.path.join(self.tmpdir.name, "namcap-pkg")
+        os.makedirs(build_dir)
+        with open(os.path.join(build_dir, "PKGBUILD"), "w", encoding="utf-8") as f:
+            f.write("pkgname=example\n")
+        self._write_exec(
+            "namcap",
+            "#!/usr/bin/env bash\necho 'namcap(W): dependency is missing'\nexit 0\n",
+        )
+
+        def run(mode):
+            env = self._base_env()
+            env["PARU_WRAPPER_NAMCAP_MODE"] = mode
+            return subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "{PARU_WRAPPER_PATH}"\n_preflight_namcap example "{build_dir}"',
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+        warn = run("warn")
+        self.assertEqual(warn.returncode, 0, msg=warn.stderr)
+        self.assertIn("dependency is missing", warn.stderr)
+
+        strict = run("strict")
+        self.assertEqual(strict.returncode, 1, msg=strict.stderr)
+        self.assertIn("strict mode", strict.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
