@@ -59,6 +59,7 @@ Environment Variables:
     PARU_WRAPPER_CLEANUP_BUILDDEPS          Remove build-dep/toolchain orphans when set to 1 (default: 0)
     PARU_WRAPPER_BATCH_INSTALL              Batch FORCE_REBUILD installs into one pacman -U call (default: 1)
     PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER Auto-accept non-critical verify_pkg warnings when 1/true (default: 0)
+    PARU_WRAPPER_NAMCAP_MODE                  Namcap PKGBUILD lint mode: warn (default), strict, or off
     PARU_WRAPPER_DRY_RUN                    Simulate operations without executing (default: false)
     PARU_WRAPPER_NET_RETRY_MAX              Max network-drop / partial-download resume retries (default: 5)
     PARU_WRAPPER_NET_WAIT_TIMEOUT           Seconds to wait for network recovery (default: 1800, 0 disables)
@@ -377,6 +378,7 @@ rebuild_cloned_aur_package() {
     local batch_targets=("$@")
 
     _LAST_BUILT_PKG_FILE=""
+    _preflight_namcap "$pkg_name" "$build_dir" || return $?
     _preflight_haskell_check "$pkg_name" "$build_dir"
 
     if [[ -d "$build_dir/keys/pgp" ]] && compgen -G "$build_dir/keys/pgp/*.asc" >/dev/null 2>&1; then
@@ -678,6 +680,31 @@ _is_haskell_pkgbuild() {
         fi
     done
     return 1
+}
+
+# Run Namcap before building to catch malformed or incomplete package metadata.
+_preflight_namcap() {
+    local pkg_name="$1"
+    local build_dir="$2"
+    local mode="${PARU_WRAPPER_NAMCAP_MODE:-warn}"
+    [[ "$mode" == "off" ]] && return 0
+    if ! command -v namcap >/dev/null 2>&1; then
+        msg_warn "Namcap preflight unavailable for '$pkg_name' (install the 'namcap' package)."
+        [[ "$mode" != "strict" ]]
+        return $?
+    fi
+
+    local report="" rc=0
+    report=$(run_as_build_user env -C "$build_dir" namcap PKGBUILD 2>&1) || rc=$?
+    if [[ -n "$report" ]]; then
+        msg_warn "Namcap report for '$pkg_name':\n$report"
+    fi
+    if [[ "$mode" == "strict" && ( "$rc" -ne 0 || -n "$report" ) ]]; then
+        msg_warn "Namcap preflight blocked '$pkg_name' (strict mode)."
+        [[ "$rc" -ne 0 ]] && return "$rc"
+        return 1
+    fi
+    return 0
 }
 
 # Warn before building a Haskell AUR package if ghc-pkg reports broken registrations.
@@ -1700,6 +1727,7 @@ ensure_repo_lock_clear() {
 : "${PARU_WRAPPER_AUTO_UPDATE_INSTALLED:=true}"
 : "${PARU_WRAPPER_CLEANUP_BUILDDEPS:=0}"
 : "${PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER:=0}"
+: "${PARU_WRAPPER_NAMCAP_MODE:=warn}"
 : "${PARU_WRAPPER_BATCH_INSTALL:=1}"
 : "${PARU_WRAPPER_HOOKS_DIR:=/etc/pacman.d/hooks}"
 : "${PARU_WRAPPER_SYSTEM_HOOKS_DIR:=/usr/share/libalpm/hooks}"
@@ -1732,6 +1760,8 @@ PARU_WRAPPER_CLEANUP_BUILDDEPS="${PARU_WRAPPER_CLEANUP_BUILDDEPS:-0}"
 CLEANUP_BUILDDEPS="$PARU_WRAPPER_CLEANUP_BUILDDEPS"
 PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER="${PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER:-0}"
 export PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER
+PARU_WRAPPER_NAMCAP_MODE="${PARU_WRAPPER_NAMCAP_MODE:-warn}"
+export PARU_WRAPPER_NAMCAP_MODE
 PARU_WRAPPER_BATCH_INSTALL="${PARU_WRAPPER_BATCH_INSTALL:-1}"
 BATCH_INSTALL="$PARU_WRAPPER_BATCH_INSTALL"
 PARU_WRAPPER_CLONE_REPAIR_MAX="${PARU_WRAPPER_CLONE_REPAIR_MAX:-3}"
