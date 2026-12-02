@@ -16,12 +16,17 @@ import time
 
 def get_elevation_cmd():
     """
-    Returns the privilege elevation command list (e.g. ['sudo']) if necessary and available.
-    Returns [] if already running as root or if sudo is not available on PATH.
+    Returns the privilege elevation command list (e.g. ['sudo'] or ['doas'])
+    when running unprivileged and an elevation binary is available on PATH.
+    Returns [] if already running as root, or None if elevation is needed
+    but no supported elevation tool is available.
     """
-    if os.geteuid() == 0 or not shutil.which("sudo"):
+    if os.geteuid() == 0:
         return []
-    return ["sudo"]
+    for tool in ("sudo", "doas"):
+        if shutil.which(tool):
+            return [tool]
+    return None
 
 db_path = os.environ.get("PARU_WRAPPER_REPO_DB", "")
 projects_dir = os.environ.get("PARU_WRAPPER_PROJECTS_DIR", "")
@@ -568,16 +573,27 @@ def main():
     if db_changed:
         if not ensure_repo_signatures(db_path, gpg_key):
             sys.stderr.write(
-                f"{c_error}✖ Error:{c_reset} Repository database signature verification/signing failed for '{db_path}'. "
-                f"Skipping pacman -Sy.\n"
+                f"{c_error}✖ Error:{c_reset} Repository database signature "
+                f"verification/signing failed for '{db_path}'. Skipping pacman -Sy.\n"
+            )
+            return
+        elev_cmd = get_elevation_cmd()
+        if elev_cmd is None:
+            sys.stderr.write(
+                f"{c_warn}⚠ [update_mkvpkg_aur] Warning:{c_reset} "
+                "Cannot sync database (pacman -Sy): not running as root and "
+                "no privilege elevation tool found in PATH.\n"
             )
             return
         try:
-            cmd = get_elevation_cmd() + ["pacman", "-Sy"]
+            cmd = elev_cmd + ["pacman", "-Sy"]
             # nosemgrep: dangerous-subprocess-use-tainted-env-args
             subprocess.run(cmd, check=True) # nosec
         except (subprocess.CalledProcessError, FileNotFoundError) as e:
-            sys.stderr.write(f"{c_warn}⚠ [update_mkvpkg_aur] Warning:{c_reset} Failed to sync database (pacman -Sy): {e}\n")
+            sys.stderr.write(
+                f"{c_warn}⚠ [update_mkvpkg_aur] Warning:{c_reset} "
+                f"Failed to sync database (pacman -Sy): {e}\n"
+            )
 
 if __name__ == "__main__":
     main()
