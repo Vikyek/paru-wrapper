@@ -1094,7 +1094,7 @@ _disable_pacman_hooks() {
 }
 
 _parse_si_deps() {
-    awk '/^(Depends On|Depends|Make Deps|Make Depends|Check Deps)[[:space:]]*:/ { in_depends = 1; sub(/^[^:]*:[[:space:]]*/, ""); print; next } /^[a-zA-Z]/ { in_depends = 0 } in_depends { sub(/^[[:space:]]+/, ""); print }' | tr ' ' '\n' | sed '/^$/d; s/[<>=].*//; /^[Nn]one$/d' | sort -u || true
+    awk '/^(Depends On|Depends|Make Deps|Make Depends|Check Deps)[[:space:]]*:/ { in_depends = 1; sub(/^[^:]*:[[:space:]]*/, ""); print; next } /^[A-Z][a-zA-Z -]*[[:space:]]*:/ { in_depends = 0 } in_depends { sub(/^[[:space:]]+/, ""); print }' | tr ' ' '\n' | sed '/^$/d; s/[<>=].*//; /^[Nn]one$/d' | sort -u || true
 }
 
 # Purge corrupted paru clone cache directories (missing/broken .git or unreadable objects)
