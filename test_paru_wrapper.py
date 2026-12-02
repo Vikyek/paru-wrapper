@@ -1,4 +1,5 @@
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -2831,6 +2832,107 @@ exit 0
         )
         self.assertEqual(res_helper.returncode, 0, msg=res_helper.stderr)
         self.assertEqual(res_helper.stdout.strip().splitlines(), ["OK_PKG", "OK_AUR", "OK_REPO", "OK_ABS"])
+
+
+    def test_namcap_preflight_warns_or_blocks_by_mode(self):
+        """Namcap findings are visible in warn mode and block strict mode."""
+        build_dir = os.path.join(self.tmpdir.name, "namcap-pkg")
+        os.makedirs(build_dir)
+        with open(os.path.join(build_dir, "PKGBUILD"), "w", encoding="utf-8") as pkgbuild_file:
+            pkgbuild_file.write("pkgname=example\n")
+        self._write_exec(
+            "namcap",
+            "#!/usr/bin/env bash\necho 'namcap(W): dependency is missing'\nexit 0\n",
+        )
+        bash_bin = shutil.which("bash") or "/bin/bash"
+
+        def run_preflight(mode, extra_script=""):
+            """Run _preflight_namcap with the given mode."""
+            env = self._base_env()
+            env["PARU_WRAPPER_NAMCAP_MODE"] = mode
+            return subprocess.run(
+                [
+                    bash_bin,
+                    "-c",
+                    f'source "{PARU_WRAPPER_PATH}"\n{extra_script}_preflight_namcap example "{build_dir}"',
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        warn = run_preflight("warn")
+        self.assertEqual(warn.returncode, 0, msg=warn.stderr)
+        self.assertIn("dependency is missing", warn.stderr)
+
+        strict = run_preflight("strict")
+        self.assertEqual(strict.returncode, 1, msg=strict.stderr)
+        self.assertIn("strict mode", strict.stderr)
+
+        invalid = run_preflight("STRICT", extra_script="PARU_WRAPPER_NAMCAP_MODE=STRICT\n")
+        self.assertEqual(invalid.returncode, 1, msg=invalid.stderr)
+        self.assertIn("Invalid PARU_WRAPPER_NAMCAP_MODE", invalid.stderr)
+
+    def test_namcap_env_overrides_config_and_release_fallback_respects_strict(self):
+        """Caller env overrides config mode and release fallback runs Namcap preflight."""
+        bash_bin = shutil.which("bash") or "/bin/bash"
+        conf_dir = os.path.join(self.home_dir, ".config", "paru-wrapper")
+        os.makedirs(conf_dir, exist_ok=True)
+        with open(os.path.join(conf_dir, "paru-wrapper.conf"), "w", encoding="utf-8") as conf_file:
+            conf_file.write('PARU_WRAPPER_NAMCAP_MODE="off"\n')
+
+        env = self._base_env()
+        env["PARU_WRAPPER_NAMCAP_MODE"] = "strict"
+        res_mode = subprocess.run(
+            [
+                bash_bin,
+                "-c",
+                f'source "{PARU_WRAPPER_PATH}"\nprintf "%s" "$PARU_WRAPPER_NAMCAP_MODE"',
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_mode.returncode, 0, msg=res_mode.stderr)
+        self.assertEqual(res_mode.stdout, "strict")
+
+        # Release fallback path must run _preflight_namcap before makepkg
+        makepkg_trace = os.path.join(self.tmpdir.name, "makepkg-release.trace")
+        self._write_exec(
+            "git",
+            "#!/usr/bin/env bash\n"
+            "if [[ \"$1\" == 'clone' ]]; then\n"
+            "  dest=\"${@: -1}\"\n"
+            "  mkdir -p \"$dest\"\n"
+            "  echo 'pkgname=demo' > \"$dest/PKGBUILD\"\n"
+            "  exit 0\n"
+            "fi\n"
+            "exit 0\n",
+        )
+        self._write_exec(
+            "namcap",
+            "#!/usr/bin/env bash\necho 'namcap(E): invalid metadata'\nexit 0\n",
+        )
+        self._write_exec(
+            "makepkg",
+            f"#!/usr/bin/env bash\necho called >> '{makepkg_trace}'\nexit 0\n",
+        )
+        res_fallback = subprocess.run(
+            [
+                bash_bin,
+                "-c",
+                f'source "{PARU_WRAPPER_PATH}"\n_build_and_install_release_aur_pkg demo',
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_fallback.returncode, 1, msg=res_fallback.stderr)
+        self.assertIn("strict mode", res_fallback.stderr)
+        self.assertFalse(os.path.exists(makepkg_trace))
 
 
 if __name__ == "__main__":

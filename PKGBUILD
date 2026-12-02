@@ -24,6 +24,7 @@ optdepends=(
     'rebuild-check: Check for packages needing rebuild'
     'paru-completion-hook: For automatic paru bash/zsh/fish completion cache generation'
     'anneal: Marking/unmarking packages in anneal queue'
+    'namcap: Lint PKGBUILDs before building'
 )
 install=paru-wrapper.install
 
