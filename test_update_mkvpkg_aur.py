@@ -241,34 +241,85 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         self.assertEqual(update_mkvpkg_aur.alpm_vercmp("1.0+git", "1.0"), 1)
         self.assertEqual(update_mkvpkg_aur.alpm_vercmp("1.0-2", "1.0-2"), 0)
 
-    @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='')
-    @patch('update_mkvpkg_aur.is_installed')
+    def test_get_elevation_cmd(self):
+        """Verify privilege elevation command selection for root and non-root callers."""
+        with patch('os.geteuid', return_value=0):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), [])
+        with patch('os.geteuid', return_value=1000), \
+                patch('shutil.which', side_effect=lambda t: '/usr/bin/sudo' if t == 'sudo' else None):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), ["sudo"])
+        with patch('os.geteuid', return_value=1000), \
+                patch('shutil.which', side_effect=lambda t: '/usr/bin/doas' if t == 'doas' else None):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), ["doas"])
+        with patch('os.geteuid', return_value=1000), patch('shutil.which', return_value=None):
+            self.assertIsNone(update_mkvpkg_aur.get_elevation_cmd())
+
     @patch('update_mkvpkg_aur.subprocess.run')
     @patch('update_mkvpkg_aur.query_aur')
     @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
-    @patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz')
-    @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
-    @patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo')
-    @patch('os.path.exists', return_value=True)
-    @patch('os.path.isdir', return_value=False)
     @patch('update_mkvpkg_aur.alpm_vercmp')
-    def test_main_batched_vercmp(self, mock_alpm_vercmp, mock_isdir, mock_exists, mock_get_pkgs, mock_query_aur, mock_run, mock_is_installed, mock_gpg):
-        mock_is_installed.return_value = False
+    def test_main_batched_vercmp(
+        self, mock_alpm_vercmp, mock_get_pkgs, mock_query_aur, mock_run
+    ):
+        """Verify batched vercmp removes only outdated packages and skips up-to-date ones."""
         mock_get_pkgs.return_value = {"pkg1": "1.0", "pkg2": "1.0"}
         mock_query_aur.return_value = {"pkg1": "2.0", "pkg2": "1.0-1"}
-        mock_is_installed.return_value = False
         # Mock alpm_vercmp output returning 1 for pkg1 (needs update) and 0 for pkg2 (same/older)
         mock_alpm_vercmp.side_effect = lambda a, b: 1 if a == "2.0" else 0
         mock_run.return_value = MagicMock(returncode=0)
-        mock_is_installed.return_value = False
 
-        update_mkvpkg_aur.main()
+        with patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz'), \
+                patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects'), \
+                patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo'), \
+                patch('os.path.exists', return_value=True), \
+                patch('os.path.isdir', return_value=False), \
+                patch('update_mkvpkg_aur.is_installed', return_value=False), \
+                patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value=''), \
+                patch('update_mkvpkg_aur.get_elevation_cmd', return_value=['sudo']):
+            update_mkvpkg_aur.main()
 
         # Verify alpm_vercmp was called
         mock_alpm_vercmp.assert_any_call("2.0", "1.0")
         mock_alpm_vercmp.assert_any_call("1.0-1", "1.0")
-        # Verify repo-remove was called only for pkg1
-        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        # Verify repo-remove was called only for pkg1 and never for pkg2
+        repo_remove_calls = [
+            c for c in mock_run.call_args_list
+            if c.args and isinstance(c.args[0], list) and c.args[0][0] == "repo-remove"
+        ]
+        self.assertEqual(len(repo_remove_calls), 1)
+        self.assertEqual(
+            repo_remove_calls[0].args[0],
+            ["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"],
+        )
+        self.assertNotIn("pkg2", repo_remove_calls[0].args[0])
+
+    @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.query_aur')
+    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
+    @patch('update_mkvpkg_aur.alpm_vercmp', return_value=1)
+    def test_main_skips_pacman_sy_without_elevation(
+        self, _mock_vercmp, mock_get_pkgs, mock_query_aur, mock_run
+    ):
+        """Verify pacman -Sy is not invoked unprivileged when no elevation tool is available."""
+        mock_get_pkgs.return_value = {"pkg1": "1.0"}
+        mock_query_aur.return_value = {"pkg1": "2.0"}
+        mock_run.return_value = MagicMock(returncode=0)
+
+        with patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz'), \
+                patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects'), \
+                patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo'), \
+                patch('os.path.exists', return_value=True), \
+                patch('os.path.isdir', return_value=False), \
+                patch('update_mkvpkg_aur.is_installed', return_value=False), \
+                patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value=''), \
+                patch('update_mkvpkg_aur.get_elevation_cmd', return_value=None):
+            update_mkvpkg_aur.main()
+
+        pacman_sy_calls = [
+            c for c in mock_run.call_args_list
+            if c.args and isinstance(c.args[0], list) and "pacman" in c.args[0]
+        ]
+        self.assertEqual(pacman_sy_calls, [])
 
     @patch.object(update_mkvpkg_aur, 'db_path', '')
     def test_main_missing_env_vars(self):
@@ -468,8 +519,8 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         mock_alpm_vercmp.return_value = 1
 
         def run_side_effect(args, **kwargs):
-            if args[0] == "sudo":
-                raise FileNotFoundError("sudo not found")
+            if args[0] in ("sudo", "pacman"):
+                raise FileNotFoundError("command not found")
             return MagicMock(returncode=0)
 
         mock_run.side_effect = run_side_effect
