@@ -687,7 +687,14 @@ _preflight_namcap() {
     local pkg_name="$1"
     local build_dir="$2"
     local mode="${PARU_WRAPPER_NAMCAP_MODE:-warn}"
-    [[ "$mode" == "off" ]] && return 0
+    case "$mode" in
+        off) return 0 ;;
+        warn|strict) ;;
+        *)
+            msg_warn "Invalid PARU_WRAPPER_NAMCAP_MODE='$mode' (expected warn, strict, or off)."
+            return 1
+            ;;
+    esac
     if ! command -v namcap >/dev/null 2>&1; then
         msg_warn "Namcap preflight unavailable for '$pkg_name' (install the 'namcap' package)."
         [[ "$mode" != "strict" ]]
@@ -822,6 +829,10 @@ _build_and_install_release_aur_pkg() {
         rm -rf "$rel_dir"
         return 1
     fi
+    if ! _preflight_namcap "$release_pkg" "$rel_dir"; then
+        rm -rf "$rel_dir"
+        return 1
+    fi
     _preflight_haskell_check "$release_pkg" "$rel_dir"
 
     mapfile -t pkgfiles < <(run_as_build_user env -C "$rel_dir" makepkg --packagelist 2>/dev/null || true)
@@ -952,6 +963,10 @@ _process_git_fallbacks_retry() {
             continue
         fi
         if ! verify_cloned_aur_dir "$git_pkg" "$check_dir"; then
+            rm -rf "$check_dir"
+            continue
+        fi
+        if ! _preflight_namcap "$git_pkg" "$check_dir"; then
             rm -rf "$check_dir"
             continue
         fi
@@ -1718,6 +1733,7 @@ ensure_repo_lock_clear() {
     done
 }
 
+_env_namcap_mode="${PARU_WRAPPER_NAMCAP_MODE:-}"
 # Initialize variables to avoid unbound variable errors without clobbering env overrides
 : "${PARU_WRAPPER_REPO:=}"
 : "${PARU_WRAPPER_REPO_DB:=}"
@@ -1760,7 +1776,18 @@ PARU_WRAPPER_CLEANUP_BUILDDEPS="${PARU_WRAPPER_CLEANUP_BUILDDEPS:-0}"
 CLEANUP_BUILDDEPS="$PARU_WRAPPER_CLEANUP_BUILDDEPS"
 PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER="${PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER:-0}"
 export PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER
+if [[ -n "${_env_namcap_mode:-}" ]]; then
+    PARU_WRAPPER_NAMCAP_MODE="$_env_namcap_mode"
+fi
+unset _env_namcap_mode
 PARU_WRAPPER_NAMCAP_MODE="${PARU_WRAPPER_NAMCAP_MODE:-warn}"
+case "$PARU_WRAPPER_NAMCAP_MODE" in
+    warn|strict|off) ;;
+    *)
+        msg_warn "Invalid PARU_WRAPPER_NAMCAP_MODE='$PARU_WRAPPER_NAMCAP_MODE' (expected warn, strict, or off); defaulting to 'strict'."
+        PARU_WRAPPER_NAMCAP_MODE="strict"
+        ;;
+esac
 export PARU_WRAPPER_NAMCAP_MODE
 PARU_WRAPPER_BATCH_INSTALL="${PARU_WRAPPER_BATCH_INSTALL:-1}"
 BATCH_INSTALL="$PARU_WRAPPER_BATCH_INSTALL"
