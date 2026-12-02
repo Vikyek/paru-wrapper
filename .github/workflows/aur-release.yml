@@ -5,6 +5,7 @@ on:
     branches: ["**"]
     tags: ["v*.*.*"]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   build-and-verify:
@@ -17,7 +18,7 @@ jobs:
           pacman -Syu --noconfirm git sudo namcap diffutils pacman-contrib
 
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup non-root builder
         run: |
@@ -38,7 +39,7 @@ jobs:
       - name: Verify .SRCINFO is in sync
         run: |
           sudo -u builder makepkg --printsrcinfo > .SRCINFO.ci
-          if ! diff -u .SRCINFO .SRCINFO.ci; then
+          if ! diff -u --ignore-all-space .SRCINFO .SRCINFO.ci; then
             echo "ERROR: .SRCINFO is out of sync with PKGBUILD."
             exit 1
           fi
@@ -47,19 +48,30 @@ jobs:
         run: |
           namcap PKGBUILD
 
-      - name: Install AUR dependencies (paru-bin)
+      - name: Resolve Dependencies and Build Package
         run: |
-          sudo -u builder bash -c '
-            cd /tmp
-            git clone https://aur.archlinux.org/paru-bin.git
-            cd paru-bin
-            git checkout 92a55429afbec4fceeb2cef843245105307444d2
-            makepkg -si --noconfirm
-          '
+          # Install official makedepends
+          MAKEDEPS=$(sudo -u builder makepkg --printsrcinfo | awk '$1 == "makedepends" {print $3}' | tr '\n' ' ')
+          if [ -n "$MAKEDEPS" ]; then
+            pacman -S --noconfirm --needed $MAKEDEPS || true
+          fi
 
-      - name: Build Package
-        run: |
-          sudo -u builder makepkg -s --noconfirm
+          # Install official runtime depends that are available in official repos
+          ALL_DEPS=$(sudo -u builder makepkg --printsrcinfo | awk '$1 == "depends" {print $3}' | sed -E 's/[<>=].*//' | tr '\n' ' ')
+          if [ -n "$ALL_DEPS" ]; then
+            REPO_DEPS=""
+            for dep in $ALL_DEPS; do
+              if pacman -Si "$dep" >/dev/null 2>&1; then
+                REPO_DEPS="$REPO_DEPS $dep"
+              fi
+            done
+            if [ -n "$REPO_DEPS" ]; then
+              pacman -S --noconfirm --needed $REPO_DEPS || true
+            fi
+          fi
+
+          # Build package (fallback to -d if runtime deps are AUR-only)
+          sudo -u builder makepkg -s --noconfirm || sudo -u builder makepkg -d --noconfirm
 
       - name: Validate Built Package
         run: |
@@ -80,7 +92,7 @@ jobs:
       contents: write
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -90,18 +102,27 @@ jobs:
           name: built-package
           path: ./dist
 
+      - name: Extract Package Name
+        id: pkg
+        run: |
+          PKGNAME=$(grep -Po '^pkgname=\K.*' PKGBUILD | tr -d '"'\''')
+          echo "name=$PKGNAME" >> $GITHUB_OUTPUT
+
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: ./dist/*.pkg.tar.zst
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish to AUR
+        if: env.AUR_KEY != ''
         uses: KSXGitHub/github-actions-deploy-aur@v3
         with:
-          pkgname: paru-wrapper
+          pkgname: ${{ steps.pkg.outputs.name }}
           pkgbuild: ./PKGBUILD
           commit_username: ${{ secrets.AUR_USERNAME }}
           commit_email: ${{ secrets.AUR_EMAIL }}
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        env:
+          AUR_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

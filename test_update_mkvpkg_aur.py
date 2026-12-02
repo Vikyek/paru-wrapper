@@ -241,33 +241,85 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         self.assertEqual(update_mkvpkg_aur.alpm_vercmp("1.0+git", "1.0"), 1)
         self.assertEqual(update_mkvpkg_aur.alpm_vercmp("1.0-2", "1.0-2"), 0)
 
-    @patch('update_mkvpkg_aur.is_installed')
+    def test_get_elevation_cmd(self):
+        """Verify privilege elevation command selection for root and non-root callers."""
+        with patch('os.geteuid', return_value=0):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), [])
+        with patch('os.geteuid', return_value=1000), \
+                patch('shutil.which', side_effect=lambda t: '/usr/bin/sudo' if t == 'sudo' else None):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), ["sudo"])
+        with patch('os.geteuid', return_value=1000), \
+                patch('shutil.which', side_effect=lambda t: '/usr/bin/doas' if t == 'doas' else None):
+            self.assertEqual(update_mkvpkg_aur.get_elevation_cmd(), ["doas"])
+        with patch('os.geteuid', return_value=1000), patch('shutil.which', return_value=None):
+            self.assertIsNone(update_mkvpkg_aur.get_elevation_cmd())
+
     @patch('update_mkvpkg_aur.subprocess.run')
     @patch('update_mkvpkg_aur.query_aur')
     @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
-    @patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz')
-    @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
-    @patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo')
-    @patch('os.path.exists', return_value=True)
-    @patch('os.path.isdir', return_value=False)
     @patch('update_mkvpkg_aur.alpm_vercmp')
-    def test_main_batched_vercmp(self, mock_alpm_vercmp, mock_isdir, mock_exists, mock_get_pkgs, mock_query_aur, mock_run, mock_is_installed):
-        mock_is_installed.return_value = False
+    def test_main_batched_vercmp(
+        self, mock_alpm_vercmp, mock_get_pkgs, mock_query_aur, mock_run
+    ):
+        """Verify batched vercmp removes only outdated packages and skips up-to-date ones."""
         mock_get_pkgs.return_value = {"pkg1": "1.0", "pkg2": "1.0"}
         mock_query_aur.return_value = {"pkg1": "2.0", "pkg2": "1.0-1"}
-        mock_is_installed.return_value = False
         # Mock alpm_vercmp output returning 1 for pkg1 (needs update) and 0 for pkg2 (same/older)
         mock_alpm_vercmp.side_effect = lambda a, b: 1 if a == "2.0" else 0
         mock_run.return_value = MagicMock(returncode=0)
-        mock_is_installed.return_value = False
 
-        update_mkvpkg_aur.main()
+        with patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz'), \
+                patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects'), \
+                patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo'), \
+                patch('os.path.exists', return_value=True), \
+                patch('os.path.isdir', return_value=False), \
+                patch('update_mkvpkg_aur.is_installed', return_value=False), \
+                patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value=''), \
+                patch('update_mkvpkg_aur.get_elevation_cmd', return_value=['sudo']):
+            update_mkvpkg_aur.main()
 
         # Verify alpm_vercmp was called
         mock_alpm_vercmp.assert_any_call("2.0", "1.0")
         mock_alpm_vercmp.assert_any_call("1.0-1", "1.0")
-        # Verify repo-remove was called only for pkg1
-        mock_run.assert_any_call(["repo-remove", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        # Verify repo-remove was called only for pkg1 and never for pkg2
+        repo_remove_calls = [
+            c for c in mock_run.call_args_list
+            if c.args and isinstance(c.args[0], list) and c.args[0][0] == "repo-remove"
+        ]
+        self.assertEqual(len(repo_remove_calls), 1)
+        self.assertEqual(
+            repo_remove_calls[0].args[0],
+            ["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"],
+        )
+        self.assertNotIn("pkg2", repo_remove_calls[0].args[0])
+
+    @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.query_aur')
+    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
+    @patch('update_mkvpkg_aur.alpm_vercmp', return_value=1)
+    def test_main_skips_pacman_sy_without_elevation(
+        self, _mock_vercmp, mock_get_pkgs, mock_query_aur, mock_run
+    ):
+        """Verify pacman -Sy is not invoked unprivileged when no elevation tool is available."""
+        mock_get_pkgs.return_value = {"pkg1": "1.0"}
+        mock_query_aur.return_value = {"pkg1": "2.0"}
+        mock_run.return_value = MagicMock(returncode=0)
+
+        with patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz'), \
+                patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects'), \
+                patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo'), \
+                patch('os.path.exists', return_value=True), \
+                patch('os.path.isdir', return_value=False), \
+                patch('update_mkvpkg_aur.is_installed', return_value=False), \
+                patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value=''), \
+                patch('update_mkvpkg_aur.get_elevation_cmd', return_value=None):
+            update_mkvpkg_aur.main()
+
+        pacman_sy_calls = [
+            c for c in mock_run.call_args_list
+            if c.args and isinstance(c.args[0], list) and "pacman" in c.args[0]
+        ]
+        self.assertEqual(pacman_sy_calls, [])
 
     @patch.object(update_mkvpkg_aur, 'db_path', '')
     def test_main_missing_env_vars(self):
@@ -300,8 +352,9 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
     @patch('update_mkvpkg_aur.query_aur')
     @patch('update_mkvpkg_aur.is_installed')
     @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='')
     @patch('update_mkvpkg_aur.alpm_vercmp')
-    def test_main_priority_check_git(self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
+    def test_main_priority_check_git(self, mock_alpm_vercmp, mock_gpg, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
         mock_get_pkgs.return_value = {"pkg1": "1.0"}
         mock_query_aur.return_value = {"pkg1": "1.0"} # no update
 
@@ -311,31 +364,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         update_mkvpkg_aur.main()
 
         # pkg1 should be removed because pkg1-git is installed
-        mock_run.assert_any_call(["repo-remove", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
-
-    @patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz')
-    @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
-    @patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo')
-    @patch('os.path.exists', return_value=True)
-    @patch('os.path.isdir', return_value=False)
-    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
-    @patch('update_mkvpkg_aur.query_aur')
-    @patch('update_mkvpkg_aur.is_installed')
-    @patch('update_mkvpkg_aur.subprocess.run')
-    @patch('update_mkvpkg_aur.alpm_vercmp')
-    def test_main_vercmp_valueerror_and_exception(self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
-        # test Exception in vercmp
-        mock_get_pkgs.return_value = {"pkg1": "1.0", "pkg2": "1.0"}
-        mock_query_aur.return_value = {"pkg1": "2.0", "pkg2": "2.0"}
-        mock_is_installed.return_value = False
-
-        # First call raises Exception, second call returns 1
-        mock_alpm_vercmp.side_effect = [Exception("Comparison failed"), 1]
-
-        update_mkvpkg_aur.main()
-
-        # pkg2 will have result=1, so repo-remove called for pkg2
-        mock_run.assert_any_call(["repo-remove", "-w", "--", "/fake/db.tar.gz", "pkg2"], check=True)
+        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
 
     @patch('update_mkvpkg_aur.db_path', '/fake/db.tar.gz')
     @patch('update_mkvpkg_aur.projects_dir', '/fake/projects')
@@ -347,7 +376,34 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
     @patch('update_mkvpkg_aur.is_installed')
     @patch('update_mkvpkg_aur.subprocess.run')
     @patch('update_mkvpkg_aur.alpm_vercmp')
-    def test_main_auto_update_installed_true(self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
+    @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='')
+    def test_main_vercmp_valueerror_and_exception(self, mock_gpg, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
+        # test Exception in vercmp
+        mock_get_pkgs.return_value = {"pkg1": "1.0", "pkg2": "1.0"}
+        mock_query_aur.return_value = {"pkg1": "2.0", "pkg2": "2.0"}
+        mock_is_installed.return_value = False
+
+        # Initial comparison: pkg1 raises Exception, pkg2 returns 1
+        # Re-validation comparison: pkg2 returns 1
+        mock_alpm_vercmp.side_effect = [Exception("Comparison failed"), 1, 1]
+
+        update_mkvpkg_aur.main()
+
+        # pkg2 will have result=1, so repo-remove called for pkg2
+        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg2"], check=True)
+
+    @patch('update_mkvpkg_aur.db_path', '/fake/db.tar.gz')
+    @patch('update_mkvpkg_aur.projects_dir', '/fake/projects')
+    @patch('update_mkvpkg_aur.repo_name', 'testrepo')
+    @patch('os.path.exists', return_value=True)
+    @patch('os.path.isdir', return_value=False)
+    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
+    @patch('update_mkvpkg_aur.query_aur')
+    @patch('update_mkvpkg_aur.is_installed')
+    @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.alpm_vercmp')
+    @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='')
+    def test_main_auto_update_installed_true(self, mock_gpg, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
         update_mkvpkg_aur.auto_update_installed = True
         mock_get_pkgs.return_value = {"pkg1": "1.0"}
         mock_query_aur.return_value = {"pkg1": "2.0"}
@@ -359,7 +415,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         update_mkvpkg_aur.main()
 
         # pkg1 removed because auto_update_installed is True
-        mock_run.assert_any_call(["repo-remove", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
         update_mkvpkg_aur.auto_update_installed = False # Reset
 
     @patch('update_mkvpkg_aur.db_path', '/fake/db.tar.gz')
@@ -387,6 +443,33 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         for call in mock_run.call_args_list:
             self.assertNotEqual(call[0][0][0], "repo-remove")
 
+    @patch('update_mkvpkg_aur.db_path', '/fake/db.tar.gz')
+    @patch('update_mkvpkg_aur.projects_dir', '/fake/projects')
+    @patch('update_mkvpkg_aur.repo_name', 'testrepo')
+    @patch('os.path.exists', return_value=True)
+    @patch('os.path.isdir', return_value=False)
+    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
+    @patch('update_mkvpkg_aur.query_aur')
+    @patch('update_mkvpkg_aur.is_installed')
+    @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.alpm_vercmp')
+    def test_main_revalidate_version_prevents_stale_removal(self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
+        # Initial scan returns 1.0, but re-validation scan returns 2.0 (new build added in background)
+        mock_get_pkgs.side_effect = [{"pkg1": "1.0"}, {"pkg1": "2.0"}]
+        mock_query_aur.return_value = {"pkg1": "2.0"}
+        mock_is_installed.return_value = False
+
+        # First comparison 2.0 vs 1.0 returns 1 (newer in AUR)
+        # Re-validation comparison 2.0 vs 2.0 returns 0 (not newer)
+        mock_alpm_vercmp.side_effect = [1, 0]
+
+        update_mkvpkg_aur.main()
+
+        # Should not call repo-remove because re-validation showed pkg1 is up-to-date
+        for call in mock_run.call_args_list:
+            if len(call[0]) > 0 and len(call[0][0]) > 0:
+                self.assertNotEqual(call[0][0][0], "repo-remove")
+
     @patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz')
     @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
     @patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo')
@@ -397,7 +480,8 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
     @patch('update_mkvpkg_aur.is_installed')
     @patch('update_mkvpkg_aur.subprocess.run')
     @patch('update_mkvpkg_aur.alpm_vercmp')
-    def test_main_subprocess_exceptions(self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
+    @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='TESTKEY123')
+    def test_main_subprocess_exceptions(self, mock_gpg, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur, mock_get_pkgs, mock_isdir, mock_exists):
         mock_get_pkgs.return_value = {"pkg1": "1.0"}
         mock_query_aur.return_value = {"pkg1": "2.0"}
         mock_is_installed.return_value = False
@@ -414,8 +498,8 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         # Should catch exception and print warning, but not crash
         update_mkvpkg_aur.main()
 
-        # Ensure it was called
-        mock_run.assert_any_call(["repo-remove", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        # Ensure it was called with -s and -k <key>
+        mock_run.assert_any_call(["repo-remove", "-s", "-k", "TESTKEY123", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
 
     @patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz')
     @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
@@ -435,8 +519,8 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         mock_alpm_vercmp.return_value = 1
 
         def run_side_effect(args, **kwargs):
-            if args[0] == "sudo":
-                raise FileNotFoundError("sudo not found")
+            if args[0] in ("sudo", "pacman"):
+                raise FileNotFoundError("command not found")
             return MagicMock(returncode=0)
 
         mock_run.side_effect = run_side_effect
@@ -468,6 +552,225 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         mock_alpm_vercmp.assert_not_called()
         for call in mock_run.call_args_list:
             self.assertNotEqual(call[0][0][0], "repo-remove")
+
+    @patch.object(update_mkvpkg_aur, 'db_path', '/fake/db.tar.gz')
+    @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
+    @patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo')
+    @patch('os.path.exists', return_value=True)
+    @patch('os.path.isdir', return_value=False)
+    @patch('update_mkvpkg_aur.ensure_repo_lock_clear', return_value=False)
+    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
+    @patch('update_mkvpkg_aur.query_aur')
+    @patch('update_mkvpkg_aur.is_installed')
+    @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.alpm_vercmp')
+    def test_main_skips_repo_remove_when_lock_active(
+        self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur,
+        mock_get_pkgs, mock_ensure_lock, mock_isdir, mock_exists
+    ):
+        mock_get_pkgs.return_value = {"pkg1": "1.0"}
+        mock_query_aur.return_value = {"pkg1": "2.0"}
+        mock_is_installed.return_value = False
+        mock_alpm_vercmp.return_value = 1
+
+        update_mkvpkg_aur.main()
+
+        mock_ensure_lock.assert_called_once_with("/fake/db.tar.gz")
+        mock_run.assert_not_called()
+
+    @patch.object(update_mkvpkg_aur, 'db_path', '/fake/MKVPKG.db.tar.gz')
+    @patch.object(update_mkvpkg_aur, 'projects_dir', '/fake/projects')
+    @patch.object(update_mkvpkg_aur, 'repo_name', 'testrepo')
+    @patch('os.path.exists', return_value=True)
+    @patch('os.path.isdir', return_value=False)
+    @patch('update_mkvpkg_aur.ensure_repo_signatures', return_value=False)
+    @patch('update_mkvpkg_aur.ensure_repo_lock_clear', return_value=True)
+    @patch('update_mkvpkg_aur.get_makepkg_gpgkey', return_value='TESTKEY123')
+    @patch('update_mkvpkg_aur.get_mkvpkg_packages_and_versions')
+    @patch('update_mkvpkg_aur.query_aur')
+    @patch('update_mkvpkg_aur.is_installed')
+    @patch('update_mkvpkg_aur.subprocess.run')
+    @patch('update_mkvpkg_aur.alpm_vercmp')
+    def test_main_skips_pacman_sy_when_signature_verification_fails(
+        self, mock_alpm_vercmp, mock_run, mock_is_installed, mock_query_aur,
+        mock_get_pkgs, mock_gpg, mock_ensure_lock, mock_ensure_sigs, mock_isdir, mock_exists
+    ):
+        mock_get_pkgs.return_value = {"pkg1": "1.0"}
+        mock_query_aur.return_value = {"pkg1": "2.0"}
+        mock_is_installed.return_value = False
+        mock_alpm_vercmp.return_value = 1
+        mock_run.return_value = MagicMock(returncode=0)
+
+        update_mkvpkg_aur.main()
+
+        mock_ensure_sigs.assert_called_once_with("/fake/MKVPKG.db.tar.gz", "TESTKEY123")
+        for call in mock_run.call_args_list:
+            self.assertNotEqual(call[0][0], ["sudo", "pacman", "-Sy"])
+
+
+class TestRepoSignatureVerification(unittest.TestCase):
+
+    @patch('update_mkvpkg_aur.subprocess.run')
+    def test_ensure_repo_signatures_passes_when_valid(self, mock_run):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "MKVPKG.db.tar.gz")
+            files_path = os.path.join(tmpdir, "MKVPKG.files.tar.gz")
+            for p in (db_path, f"{db_path}.sig", files_path, f"{files_path}.sig"):
+                with open(p, "wb") as f:
+                    f.write(b"data")
+
+            mock_run.return_value = MagicMock(returncode=0)
+            self.assertTrue(update_mkvpkg_aur.ensure_repo_signatures(db_path, "TESTKEY123"))
+            self.assertEqual(mock_run.call_count, 2)
+            mock_run.assert_any_call(
+                ["gpg", "--verify", f"{db_path}.sig", db_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            mock_run.assert_any_call(
+                ["gpg", "--verify", f"{files_path}.sig", files_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+
+    @patch('update_mkvpkg_aur.subprocess.run')
+    def test_ensure_repo_signatures_resigns_stale_hardlinked_sig(self, mock_run):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "MKVPKG.db.tar.gz")
+            files_path = os.path.join(tmpdir, "MKVPKG.files.tar.gz")
+            db_old_sig = f"{db_path}.old.sig"
+            files_old_sig = f"{files_path}.old.sig"
+            db_sig = f"{db_path}.sig"
+            files_sig = f"{files_path}.sig"
+
+            for p in (db_path, files_path):
+                with open(p, "wb") as f:
+                    f.write(b"new-db-bytes")
+            for p in (db_old_sig, files_old_sig):
+                with open(p, "wb") as f:
+                    f.write(b"old-sig-bytes")
+            # Simulate repo-remove rotate_db hardlink when signing failed
+            os.link(db_old_sig, db_sig)
+            os.link(files_old_sig, files_sig)
+            os.symlink("MKVPKG.db.tar.gz", os.path.join(tmpdir, "MKVPKG.db"))
+            os.symlink("MKVPKG.files.tar.gz", os.path.join(tmpdir, "MKVPKG.files"))
+
+            resigned = set()
+
+            def run_side_effect(cmd, **kwargs):
+                if cmd[:2] == ["gpg", "--verify"]:
+                    sig_arg = cmd[2]
+                    return MagicMock(returncode=0 if sig_arg in resigned else 1)
+                if cmd[:2] == ["gpg", "--batch"]:
+                    out_idx = cmd.index("-o") + 1
+                    out_sig = cmd[out_idx]
+                    with open(out_sig, "wb") as f:
+                        f.write(b"fresh-sig-bytes")
+                    resigned.add(out_sig)
+                    return MagicMock(returncode=0)
+                return MagicMock(returncode=0)
+
+            mock_run.side_effect = run_side_effect
+
+            self.assertTrue(update_mkvpkg_aur.ensure_repo_signatures(db_path, "TESTKEY123"))
+
+            with open(db_old_sig, "rb") as f:
+                self.assertEqual(f.read(), b"old-sig-bytes")
+            with open(files_old_sig, "rb") as f:
+                self.assertEqual(f.read(), b"old-sig-bytes")
+            with open(db_sig, "rb") as f:
+                self.assertEqual(f.read(), b"fresh-sig-bytes")
+            with open(files_sig, "rb") as f:
+                self.assertEqual(f.read(), b"fresh-sig-bytes")
+            self.assertEqual(os.readlink(os.path.join(tmpdir, "MKVPKG.db.sig")), "MKVPKG.db.tar.gz.sig")
+            self.assertEqual(os.readlink(os.path.join(tmpdir, "MKVPKG.files.sig")), "MKVPKG.files.tar.gz.sig")
+            mock_run.assert_any_call(
+                [
+                    "gpg", "--batch", "--yes", "--detach-sign", "--use-agent", "--no-armor",
+                    "-u", "TESTKEY123", "-o", db_sig, db_path,
+                ],
+                check=True,
+            )
+
+    @patch('update_mkvpkg_aur.subprocess.run')
+    def test_ensure_repo_signatures_returns_false_on_sign_failure(self, mock_run):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "MKVPKG.db.tar.gz")
+            with open(db_path, "wb") as f:
+                f.write(b"data")
+
+            mock_run.side_effect = subprocess.CalledProcessError(2, ["gpg"])
+            self.assertFalse(update_mkvpkg_aur.ensure_repo_signatures(db_path, "TESTKEY123"))
+
+
+class TestRepoLockfileHandling(unittest.TestCase):
+
+    def test_no_lockfile_returns_true(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/MKVPKG.db.tar.gz"
+            self.assertTrue(update_mkvpkg_aur.ensure_repo_lock_clear(db_path, timeout=1))
+
+    def test_removes_stale_dead_pid_lockfile(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/MKVPKG.db.tar.gz"
+            lockfile = f"{db_path}.lck"
+            with open(lockfile, "w", encoding="utf-8") as f:
+                f.write("99999999\n")
+            with patch('os.path.isdir', return_value=False):
+                self.assertTrue(update_mkvpkg_aur.ensure_repo_lock_clear(db_path, timeout=1))
+            self.assertFalse(os.path.exists(lockfile))
+
+    def test_removes_recycled_non_repo_pid_lockfile(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/MKVPKG.db.tar.gz"
+            lockfile = f"{db_path}.lck"
+            # Current python test runner PID is alive, but is not repo-add/repo-remove
+            with open(lockfile, "w", encoding="utf-8") as f:
+                f.write(f"{os.getpid()}\n")
+            self.assertTrue(update_mkvpkg_aur.ensure_repo_lock_clear(db_path, timeout=1))
+            self.assertFalse(os.path.exists(lockfile))
+
+    def test_removes_corrupt_and_old_empty_lockfiles(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/MKVPKG.db.tar.gz"
+            lockfile = f"{db_path}.lck"
+
+            with open(lockfile, "w", encoding="utf-8") as f:
+                f.write("not-a-pid\n")
+            self.assertTrue(update_mkvpkg_aur.ensure_repo_lock_clear(db_path, timeout=1))
+            self.assertFalse(os.path.exists(lockfile))
+
+            with open(lockfile, "w", encoding="utf-8") as f:
+                pass
+            old_ts = 1000000.0
+            os.utime(lockfile, (old_ts, old_ts))
+            self.assertTrue(update_mkvpkg_aur.ensure_repo_lock_clear(db_path, timeout=1))
+            self.assertFalse(os.path.exists(lockfile))
+
+    def test_preserves_live_repo_tool_lockfile_and_times_out(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = f"{tmpdir}/MKVPKG.db.tar.gz"
+            lockfile = f"{db_path}.lck"
+            with open(lockfile, "w", encoding="utf-8") as f:
+                f.write("424242\n")
+            with patch('update_mkvpkg_aur.is_live_repo_tool_pid', return_value=True):
+                self.assertFalse(update_mkvpkg_aur.ensure_repo_lock_clear(db_path, timeout=0))
+            self.assertTrue(os.path.exists(lockfile))
 
 
 class TestVercmpPurePython(unittest.TestCase):

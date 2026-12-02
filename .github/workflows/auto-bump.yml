@@ -1,0 +1,97 @@
+name: Auto-Bump Version
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '*.md'
+      - '**/*.md'
+      - 'docs/**'
+      - '.github/**'
+  workflow_dispatch:
+    inputs:
+      bump_type:
+        description: 'Version bump mode'
+        required: true
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+
+concurrency:
+  group: auto-bump-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  auto-bump:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        !startsWith(github.event.head_commit.message, 'chore(release):') &&
+        !contains(github.event.head_commit.message, '[skip ci]') &&
+        !contains(github.event.head_commit.message, '[skip bump]')
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Bump version, commit, tag, and trigger release
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          BUMP_TYPE: ${{ inputs.bump_type || 'auto' }}
+        run: |
+          set -euo pipefail
+
+          bash scripts/bump-version.sh "$BUMP_TYPE"
+
+          if git diff --quiet; then
+            echo "No version changes produced; skipping commit and tag."
+            exit 0
+          fi
+
+          NEW_VER=$(grep -Po '^[[:space:]]*pkgver=\K[^\s#]+' PKGBUILD | head -n 1 | tr -d '\042\047')
+          if [ -z "$NEW_VER" ]; then
+            echo "ERROR: Failed to read bumped pkgver from PKGBUILD." >&2
+            exit 1
+          fi
+
+          TAG="v${NEW_VER}"
+          echo "Bumped version to ${NEW_VER} (tag: ${TAG})"
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists on origin. Skipping push."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add -u
+          git commit -m "chore(release): bump version to ${TAG}"
+          git tag -d "${TAG}" 2>/dev/null || true
+          git tag -a "${TAG}" -m "Release ${TAG}"
+
+          git push origin HEAD:main
+          git push origin "refs/tags/${TAG}"
+          echo "Successfully pushed main and tag ${TAG} to origin."
+
+          # Dispatch aur-release workflow if GH_PAT was not set and workflow exists
+          if [ -z "${GH_PAT:-}" ] && [ -f .github/workflows/aur-release.yml ]; then
+            echo "GH_PAT not provided; dispatching aur-release.yml explicitly via GitHub CLI..."
+            sleep 2
+            gh workflow run aur-release.yml --ref "${TAG}" || (sleep 3 && gh workflow run aur-release.yml --ref "${TAG}") || echo "Warning: Failed to dispatch aur-release.yml"
+          elif [ -n "${GH_PAT:-}" ]; then
+            echo "Tag pushed with GH_PAT; tag push event will trigger aur-release.yml automatically."
+          fi
