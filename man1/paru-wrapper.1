@@ -96,6 +96,9 @@ When set to \fI1\fR (or \fItrue\fR), orphan cleanup removes unused build-depende
 .B PARU_WRAPPER_BATCH_INSTALL
 When set to \fI1\fR (default), \fIFORCE_REBUILD\fR builds use \fBmakepkg \-Csf\fR and perform one batched \fBpacman \-U\fR install at the end of the build loop (with single-package fallback on failure).
 .TP
+.B PARU_WRAPPER_NAMCAP_MODE
+Controls optional \fBnamcap\fR PKGBUILD preflight before cloned AUR builds: \fIwarn\fR (default, reports findings and continues), \fIstrict\fR (blocks builds on any Namcap finding or non-zero exit status, or when \fBnamcap\fR is missing), or \fIoff\fR (disables the check).
+.TP
 .B PARU_WRAPPER_PKGSCAN_AUTO_ACCEPT_DANGER
 Controls auto-acceptance of \fBverify_pkg\fR danger scores (default: \fI0\fR, allowing \fICLEAN\fR, \fISAFE_LOCAL_IDIOM\fR, and \fIACCEPT\fR verdicts while blocking \fISUSPICIOUS\fR and \fICRITICAL_RISK\fR). Set to \fI1\fR/\fItrue\fR to auto-accept non-critical warnings, or an integer threshold above 1.
 .TP
