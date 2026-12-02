@@ -1,6 +1,7 @@
 pkg/
 src/
 *.pkg.tar.zst
+paru-wrapper-*.tar.gz
 *.log
 venv/
 __pycache__/
