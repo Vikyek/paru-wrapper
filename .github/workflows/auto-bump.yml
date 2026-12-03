@@ -136,7 +136,7 @@ jobs:
 
             sleep 2
             existing_paths=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${head_sha}&per_page=50" \
-              --jq '[.workflow_runs[].path] | unique | .[]' 2>/dev/null || true)
+              --jq '[.workflow_runs[] | select(.status != "completed" or .conclusion == "success") | .path] | unique | .[]' 2>/dev/null || true)
 
             for wf in secret-scanner.yml codeql.yml test.yml; do
               if [ -f ".github/workflows/${wf}" ] && ! printf '%s\n' "$existing_paths" | grep -Fxq ".github/workflows/${wf}"; then
