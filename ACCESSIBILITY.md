@@ -80,10 +80,10 @@ software combinations have not been individually audited.
 
 - Invoking `paru-wrapper-gittinator` with `--noconfirm`, as well as
   `FORCE_REBUILD` `-git` fallback paths (`_attempt_git_fallback`) and
-  system-upgrade `-git` fallback retries (`_process_git_fallbacks_retry`) in
-  `paru-wrapper`, pipes automatic confirmation (`yes`) instead of forwarding
-  caller `stdin`, so interactive prompts are accepted automatically in those
-  modes.
+  `-git` fallback retries during non-upgrade system upgrades or
+  `FORCE_REBUILD=1` runs (`_process_git_fallbacks_retry`) in `paru-wrapper`,
+  pipes automatic confirmation (`yes`) instead of forwarding caller `stdin`,
+  so interactive prompts are accepted automatically in those modes.
 - Interactive package menus, PKGBUILD diffs, build logs, and elevation prompts
   are passed directly from upstream `paru`, `pacman`, `makepkg`, and `sudo`, so
   formatting during those phases depends on upstream tools.
