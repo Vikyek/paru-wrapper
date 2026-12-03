@@ -259,9 +259,9 @@ jobs:
               create_release_commit "$TAG"
             fi
 
-            PR_LIST_JSON=$(gh pr list --state open --base main --json number,url,title,headRefName,headRefOid)
+            PR_LIST_JSON=$(gh pr list --state open --base main --json number,url,title,headRefName,headRefOid,isCrossRepository)
             EXISTING_PR_ROW=$(printf '%s\n' "$PR_LIST_JSON" | jq -r --arg tag "$TAG" \
-              '.[] | select(.title == "chore(release): bump version to \($tag) [skip bump]" or .title == "chore(release): bump version to \($tag)") | "\(.url)\t\(.headRefName)\t\(.headRefOid)"' | head -n 1 || true)
+              '.[] | select((.isCrossRepository == false) and ((.headRefName == "chore/release-\($tag)") or ((.headRefName | startswith("chore/release-\($tag)-")) and ((.headRefName | ltrimstr("chore/release-\($tag)-")) | test("^[0-9]+$")))) and (.title == "chore(release): bump version to \($tag) [skip bump]" or .title == "chore(release): bump version to \($tag)")) | "\(.url)\t\(.headRefName)\t\(.headRefOid)"' | head -n 1 || true)
             if [ -n "$EXISTING_PR_ROW" ]; then
               IFS=$'\t' read -r EXISTING_PR_URL EXISTING_PR_BRANCH EXISTING_PR_SHA <<< "$EXISTING_PR_ROW"
               echo "Open release bump PR for ${TAG} already exists: ${EXISTING_PR_URL}"
@@ -290,7 +290,7 @@ jobs:
             echo "Created release bump PR: ${PR_URL}"
 
             OLD_PRS=$(printf '%s\n' "$PR_LIST_JSON" | jq -r --arg tag "$TAG" \
-              '.[] | select((.title | test("^chore\\(release\\): bump version to v[0-9]+\\.[0-9]+\\.[0-9]+( \\[skip bump\\])?$")) and (.title != "chore(release): bump version to \($tag) [skip bump]") and (.title != "chore(release): bump version to \($tag)")) | .number' || true)
+              '.[] | select((.isCrossRepository == false) and (.headRefName | test("^chore/release-v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9]+)?$")) and (.title | test("^chore\\(release\\): bump version to v[0-9]+\\.[0-9]+\\.[0-9]+( \\[skip bump\\])?$")) and (.title != "chore(release): bump version to \($tag) [skip bump]") and (.title != "chore(release): bump version to \($tag)")) | .number' || true)
             for old_pr in $OLD_PRS; do
               gh pr close "$old_pr" --comment "Superseded by ${PR_URL} (${TAG})." || true
             done
