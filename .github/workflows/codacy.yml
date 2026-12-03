@@ -61,13 +61,15 @@ jobs:
         shell: bash
         run: |
           jq '
+            def resolve_loc($arts):
+              if (.index // -1) >= 0 and ($arts[.index].location? != null) then
+                ($arts[.index].location + .)
+              else . end |
+              if .uri != null then del(.index) else . end;
             def resolve_art($arts):
               walk(
                 if type == "object" and (.artifactLocation | type == "object") then
-                  .artifactLocation |= (
-                    (if .uri == null and (.index // -1) >= 0 then .uri = ($arts[.index].location.uri // .uri) else . end) |
-                    if .uri != null then del(.index) else . end
-                  )
+                  .artifactLocation |= resolve_loc($arts)
                 else . end
               );
             def remap_bases($map):
@@ -78,8 +80,8 @@ jobs:
                   else . end
                 )
               end;
-            def unique_base_key($k; $bases; $idx):
-              "\($k)_\($idx)" | until($bases[.] == null; . + "_");
+            def unique_base_key($k; $taken; $idx):
+              "\($k)_\($idx)" | until($taken[.] == null; . + "_");
             .runs |= (
               map(
                 (.tool.driver.rules // []) as $rules |
@@ -88,33 +90,43 @@ jobs:
                   if . == null then [] else
                     map(
                       (if .ruleId == null and (.ruleIndex // -1) >= 0 then .ruleId = ($rules[.ruleIndex].id // .ruleId) else . end) |
-                      if .ruleId != null then del(.ruleIndex) else . end |
+                      if .ruleId != null or (.ruleIndex // 0) < 0 then del(.ruleIndex) else . end |
                       resolve_art($arts) |
                       del(.partialFingerprints)
                     )
                   end
                 ) |
-                if .invocations then .invocations |= map(resolve_art($arts)) else . end
+                if .invocations then
+                  .invocations |= map(
+                    resolve_art($arts) |
+                    if (.workingDirectory | type == "object") then
+                      .workingDirectory |= resolve_loc($arts)
+                    else . end
+                  )
+                else . end
               ) |
               group_by(.tool.driver.name) |
               map(
                 reduce .[] as $run (
                   {"runs": [], "bases": {}, "idx": 0};
                   .idx as $idx |
+                  .bases as $prev_bases |
                   ($run.originalUriBaseIds // {}) as $r_bases |
                   (reduce ($r_bases | keys[]) as $k (
-                    {"bases": .bases, "remap": {}};
+                    {"taken": ($prev_bases + $r_bases), "remap": {}, "add": {}};
                     ($r_bases[$k]) as $v |
-                    if (.bases[$k] == null) or (.bases[$k] == $v) then
-                      .bases[$k] = $v
+                    if ($prev_bases[$k] == null) or ($prev_bases[$k] == $v) then
+                      .add[$k] = $v
                     else
-                      unique_base_key($k; .bases; $idx) as $nk |
-                      .bases[$nk] = $v |
-                      .remap[$k] = $nk
+                      unique_base_key($k; .taken; $idx) as $nk |
+                      .taken[$nk] = $v |
+                      .remap[$k] = $nk |
+                      .add[$nk] = $v
                     end
                   )) as $res |
                   ($run | remap_bases($res.remap)) as $fixed_run |
-                  {"runs": (.runs + [$fixed_run]), "bases": $res.bases, "idx": ($idx + 1)}
+                  ($res.add | remap_bases($res.remap)) as $fixed_add |
+                  {"runs": (.runs + [$fixed_run]), "bases": ($prev_bases + $fixed_add), "idx": ($idx + 1)}
                 ) |
                 .runs[0] as $first |
                 .bases as $uri_bases |
