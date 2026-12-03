@@ -63,6 +63,12 @@ reported to the project maintainer responsible for enforcement at
 [vika.jedr@gmail.com](mailto:vika.jedr@gmail.com).
 All complaints will be reviewed and investigated promptly and fairly.
 
+Because this project is maintained by a single author without a separate
+enforcement committee, complaints concerning the maintainer's own conduct
+cannot be reviewed independently within this repository and may be escalated
+to [GitHub Support](https://support.github.com/contact) for platform-level
+review or raised publicly in an issue if appropriate.
+
 All community leaders are obligated to respect the privacy and security of the
 reporter of any incident.
 
