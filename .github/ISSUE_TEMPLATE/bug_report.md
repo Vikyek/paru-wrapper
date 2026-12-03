@@ -1,38 +1,41 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Report a bug or unexpected behavior in paru-wrapper
 title: ''
 labels: ''
 assignees: ''
-
 ---
 
 **Describe the bug**
-A clear and concise description of what the bug is.
+A clear and concise description of what went wrong.
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+**Reproduction steps**
+List the exact CLI command and steps to reproduce the issue:
+
+1. Run the failing command (for example, `paru -Syu` or
+   `paru-wrapper --gittinator`).
+2. Describe any interactive prompts, flags, or configuration used.
+3. Describe the observed error or unexpected behavior.
 
 **Expected behavior**
 A clear and concise description of what you expected to happen.
 
-**Screenshots**
-If applicable, add screenshots to help explain your problem.
+**Terminal output**
+Paste the command and relevant terminal output below:
 
-**Desktop (please complete the following information):**
- - OS: [e.g. iOS]
- - Browser [e.g. chrome, safari]
- - Version [e.g. 22]
+```text
+<command and output>
+```
 
-**Smartphone (please complete the following information):**
- - Device: [e.g. iPhone6]
- - OS: [e.g. iOS8.1]
- - Browser [e.g. stock browser, safari]
- - Version [e.g. 22]
+**Environment**
+Provide your local Arch Linux and tool details:
+
+- Distribution (for example, Arch Linux, EndeavourOS, CachyOS):
+- Shell (for example, bash, zsh, fish):
+- `paru-wrapper --wrapper-version`:
+- `paru --version`:
+- `pacman --version`:
+- Relevant `PARU_WRAPPER_*` env vars or enabled plugins:
 
 **Additional context**
-Add any other context about the problem here.
+Add any other context, PKGBUILD details, or log files about the problem here.
