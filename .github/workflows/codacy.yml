@@ -37,7 +37,7 @@ jobs:
     steps:
       # Checkout the repository to the GitHub Actions runner
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # Execute Codacy Analysis CLI and generate a SARIF output with the security issues identified during the analysis
       - name: Run Codacy Analysis CLI
@@ -47,8 +47,9 @@ jobs:
           # You can also omit the token and run the tools that support default configurations
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
           verbose: true
-          output: results.sarif
+          output: ${{ runner.temp }}/results.sarif
           format: sarif
+          skip-uncommitted-files-check: true
           # Adjust severity of non-security issues
           gh-code-scanning-compat: true
           # Force 0 exit code to allow SARIF file generation
@@ -64,15 +65,20 @@ jobs:
             map(
               .[0] as $first |
               $first + {
-                "results": ([.[].results[]? | if .ruleIndex == -1 then del(.ruleIndex) else . end] | unique),
+                "tool": ($first.tool + {
+                  "driver": ($first.tool.driver + {
+                    "rules": ([.[].tool.driver.rules[]?] | unique_by(.id))
+                  })
+                }),
+                "results": ([.[].results[]? | del(.ruleIndex, .partialFingerprints) | if .locations then .locations |= map(if .physicalLocation.artifactLocation then .physicalLocation.artifactLocation |= del(.index) else . end) else . end] | unique),
                 "artifacts": ([.[].artifacts[]?] | unique),
                 "invocations": ([.[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
               }
             )
-          )' results.sarif > results-combined.sarif
+          )' "${{ runner.temp }}/results.sarif" > "${{ runner.temp }}/results-combined.sarif"
 
       # Upload the SARIF file generated in the previous step
       - name: Upload SARIF results file
         uses: github/codeql-action/upload-sarif@v4
         with:
-          sarif_file: results-combined.sarif
+          sarif_file: ${{ runner.temp }}/results-combined.sarif
