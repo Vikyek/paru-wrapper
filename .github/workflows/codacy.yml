@@ -135,20 +135,32 @@ jobs:
                   .bases as $prev_bases |
                   (.arts | length) as $art_off |
                   ($run.originalUriBaseIds // {}) as $r_bases |
-                  (reduce ($r_bases | keys[]) as $k (
-                    {"taken": ($prev_bases + $r_bases), "remap": {}, "add": {}};
-                    ($r_bases[$k]) as $v |
-                    if ($prev_bases[$k] == null) or ($prev_bases[$k] == $v) then
-                      .add[$k] = $v
-                    else
-                      unique_base_key($k; .taken; $idx) as $nk |
-                      .taken[$nk] = $v |
-                      .remap[$k] = $nk |
-                      .add[$nk] = $v
-                    end
+                  ({
+                    "taken": ($prev_bases + $r_bases),
+                    "remap": {},
+                    "changed": true
+                  } | until(.changed | not;
+                    .changed = false |
+                    reduce ($r_bases | keys[]) as $k (.;
+                      if .remap[$k] == null then
+                        .remap as $cur_remap |
+                        ($r_bases[$k] | remap_bases($cur_remap)) as $v |
+                        if ($prev_bases[$k] != null) and ($prev_bases[$k] != $v) then
+                          unique_base_key($k; .taken; $idx) as $nk |
+                          .taken[$nk] = $v |
+                          .remap[$k] = $nk |
+                          .changed = true
+                        else . end
+                      else . end
+                    )
                   )) as $res |
                   ($run | remap_bases($res.remap)) as $fixed_run |
-                  ($res.add | remap_bases($res.remap)) as $fixed_add |
+                  (reduce ($r_bases | keys[]) as $k (
+                    {};
+                    ($res.remap[$k] // $k) as $dest |
+                    ($r_bases[$k] | remap_bases($res.remap)) as $val |
+                    if $prev_bases[$dest] == $val then . else .[$dest] = $val end
+                  )) as $fixed_add |
                   ($fixed_run.artifacts // [] | map(if (.parentIndex // -1) >= 0 then .parentIndex += $art_off else . end)) as $shifted_arts |
                   {"runs": (.runs + [$fixed_run]), "bases": ($prev_bases + $fixed_add), "arts": (.arts + $shifted_arts), "idx": ($idx + 1)}
                 ) |
