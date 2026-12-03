@@ -23,10 +23,33 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
 
+      - name: Check GPG key availability
+        id: gpg-check
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "${GPG_PRIVATE_KEY:-}" ]; then
+            echo "has_gpg=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_gpg=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Import GPG key
+        id: import-gpg
+        if: steps.gpg-check.outputs.has_gpg == 'true'
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          git_user_signingkey: true
+          git_tag_gpgsign: true
+
       - name: Detect version and create tag
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          GPG_NAME: ${{ steps.import-gpg.outputs.name }}
+          GPG_EMAIL: ${{ steps.import-gpg.outputs.email }}
+          GPG_KEYID: ${{ steps.import-gpg.outputs.keyid }}
         run: |
           set -euo pipefail
 
@@ -124,11 +147,20 @@ jobs:
           fi
 
           echo "Tag ${TAG} does not exist on origin. Creating annotated tag..."
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -n "${GPG_NAME:-}" ] && [ -n "${GPG_EMAIL:-}" ]; then
+            git config user.name "${GPG_NAME}"
+            git config user.email "${GPG_EMAIL}"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+          fi
 
           git tag -d "${TAG}" 2>/dev/null || true
-          git tag -a "${TAG}" -m "Release ${TAG}"
+          if [ -n "${GPG_KEYID:-}" ]; then
+            git tag -s -a "${TAG}" -m "Release ${TAG}"
+          else
+            git tag -a "${TAG}" -m "Release ${TAG}"
+          fi
           git push origin "refs/tags/${TAG}"
           echo "Successfully pushed tag ${TAG} to origin."
 

@@ -50,6 +50,15 @@ jobs:
 
       - name: Resolve Dependencies and Build Package
         run: |
+          PKG_NAME=$(grep -Po '^pkgname=\K.*' PKGBUILD | head -n 1 | tr -d '"'\''')
+          PKG_VER=$(grep -Po '^pkgver=\K.*' PKGBUILD | head -n 1 | tr -d '"'\''')
+          if [[ ! "${GITHUB_REF:-}" =~ ^refs/tags/v ]] && [ -n "$PKG_NAME" ] && [ -n "$PKG_VER" ]; then
+            if ! sudo -u builder git ls-remote --exit-code --tags origin "refs/tags/v${PKG_VER}" >/dev/null 2>&1; then
+              echo "Tag v${PKG_VER} not yet created on origin; staging local source archive for makepkg."
+              sudo -u builder git archive --format=tar.gz --prefix="${PKG_NAME}-${PKG_VER}/" -o "${PKG_NAME}-${PKG_VER}.tar.gz" HEAD
+            fi
+          fi
+
           # Install official makedepends
           MAKEDEPS=$(sudo -u builder makepkg --printsrcinfo | awk '$1 == "makedepends" {print $3}' | tr '\n' ' ')
           if [ -n "$MAKEDEPS" ]; then
