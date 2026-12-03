@@ -82,6 +82,28 @@ jobs:
               end;
             def unique_base_key($k; $taken; $idx):
               "\($k)_\($idx)" | until($taken[.] == null; . + "_");
+            def dedup_artifacts:
+              until(
+                (unique | length) == length;
+                . as $cur |
+                (reduce range(0; length) as $i (
+                  {"arts": [], "map": {}};
+                  $cur[$i] as $a |
+                  (.arts | index($a)) as $found |
+                  if $found != null then
+                    .map[($i | tostring)] = $found
+                  else
+                    (.arts | length) as $ni |
+                    .arts += [$a] |
+                    .map[($i | tostring)] = $ni
+                  end
+                )) as $r |
+                $r.arts | map(
+                  if (.parentIndex // -1) >= 0 then
+                    .parentIndex = ($r.map[(.parentIndex | tostring)] // .parentIndex)
+                  else . end
+                )
+              );
             .runs |= (
               map(
                 (.tool.driver.rules // []) as $rules |
@@ -108,9 +130,10 @@ jobs:
               group_by(.tool.driver.name) |
               map(
                 reduce .[] as $run (
-                  {"runs": [], "bases": {}, "idx": 0};
+                  {"runs": [], "bases": {}, "arts": [], "idx": 0};
                   .idx as $idx |
                   .bases as $prev_bases |
+                  (.arts | length) as $art_off |
                   ($run.originalUriBaseIds // {}) as $r_bases |
                   (reduce ($r_bases | keys[]) as $k (
                     {"taken": ($prev_bases + $r_bases), "remap": {}, "add": {}};
@@ -126,10 +149,12 @@ jobs:
                   )) as $res |
                   ($run | remap_bases($res.remap)) as $fixed_run |
                   ($res.add | remap_bases($res.remap)) as $fixed_add |
-                  {"runs": (.runs + [$fixed_run]), "bases": ($prev_bases + $fixed_add), "idx": ($idx + 1)}
+                  ($fixed_run.artifacts // [] | map(if (.parentIndex // -1) >= 0 then .parentIndex += $art_off else . end)) as $shifted_arts |
+                  {"runs": (.runs + [$fixed_run]), "bases": ($prev_bases + $fixed_add), "arts": (.arts + $shifted_arts), "idx": ($idx + 1)}
                 ) |
                 .runs[0] as $first |
                 .bases as $uri_bases |
+                (.arts | dedup_artifacts) as $merged_arts |
                 ($first + {
                   "tool": ($first.tool + {
                     "driver": ($first.tool.driver + {
@@ -137,7 +162,7 @@ jobs:
                     })
                   }),
                   "results": ([.runs[].results[]?] | unique),
-                  "artifacts": ([.runs[].artifacts[]?] | unique),
+                  "artifacts": $merged_arts,
                   "invocations": ([.runs[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
                 } + (if ($uri_bases | length) > 0 then {"originalUriBaseIds": $uri_bases} else {} end))
               )
