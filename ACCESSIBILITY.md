@@ -18,9 +18,9 @@ and braille displays.
   configuration variables are documented in plain text via `--wrapper-help`,
   `man paru-wrapper`, and `README.md`. `paru-wrapper` also respects `NO_COLOR`
   when set.
-- **Stream preservation**: Standard input, output, error streams, and upstream
-  `paru` or `pacman` flags pass through unchanged during normal wrapper
-  execution (see Known limitations for `paru-wrapper-gittinator`).
+- **Stream preservation**: Upstream `paru` and `pacman` output streams and
+  interactive commands pass through during standard package operations (see
+  Known limitations for automated `stdin` paths).
 
 Because `paru-wrapper` is a terminal CLI tool rather than a web or graphical
 interface, no formal WCAG or third-party accessibility audit has been
@@ -78,10 +78,10 @@ software combinations have not been individually audited.
 
 ## Known limitations
 
-- Invoking `paru-wrapper-gittinator` with `--noconfirm` replaces caller `stdin`
-  by piping automatic confirmation (`yes`) into Gittinator and `paru`, so
-  interactive prompts (including package-removal confirmations) are accepted
-  automatically in that mode.
+- Invoking `paru-wrapper-gittinator` with `--noconfirm`, as well as automated
+  `FORCE_REBUILD` `-git` fallback paths in `paru-wrapper` (`_run_pipe_yes`),
+  pipes automatic confirmation (`yes`) instead of forwarding caller `stdin`,
+  so interactive prompts are accepted automatically in those modes.
 - Interactive package menus, PKGBUILD diffs, build logs, and elevation prompts
   are passed directly from upstream `paru`, `pacman`, `makepkg`, and `sudo`, so
   formatting during those phases depends on upstream tools.
