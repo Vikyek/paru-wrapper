@@ -61,19 +61,40 @@ jobs:
         shell: bash
         run: |
           jq '.runs |= (
+            map(
+              (.tool.driver.rules // []) as $rules |
+              (.artifacts // []) as $arts |
+              .results |= (
+                if . == null then [] else
+                  map(
+                    (if .ruleId == null and (.ruleIndex // -1) >= 0 then .ruleId = ($rules[.ruleIndex].id // .ruleId) else . end) |
+                    if .ruleId != null then del(.ruleIndex) else . end |
+                    walk(
+                      if type == "object" and (.artifactLocation | type == "object") then
+                        .artifactLocation |= (
+                          (if .uri == null and (.index // -1) >= 0 then .uri = ($arts[.index].location.uri // .uri) else . end) |
+                          if .uri != null then del(.index) else . end
+                        )
+                      else . end
+                    )
+                  )
+                end
+              )
+            ) |
             group_by(.tool.driver.name) |
             map(
               .[0] as $first |
-              $first + {
+              ([.[].originalUriBaseIds? | select(. != null)] | if length > 0 then add else null end) as $uri_bases |
+              ($first + {
                 "tool": ($first.tool + {
                   "driver": ($first.tool.driver + {
                     "rules": ([.[].tool.driver.rules[]?] | unique_by(.id))
                   })
                 }),
-                "results": ([.[].results[]? | del(.ruleIndex, .partialFingerprints) | if .locations then .locations |= map(if .physicalLocation.artifactLocation then .physicalLocation.artifactLocation |= del(.index) else . end) else . end] | unique),
+                "results": ([.[].results[]?] | unique | map(del(.partialFingerprints))),
                 "artifacts": ([.[].artifacts[]?] | unique),
                 "invocations": ([.[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
-              }
+              } + (if $uri_bases != null then {"originalUriBaseIds": $uri_bases} else {} end))
             )
           )' "${{ runner.temp }}/results.sarif" > "${{ runner.temp }}/results-combined.sarif"
 
