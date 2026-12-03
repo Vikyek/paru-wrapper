@@ -60,43 +60,77 @@ jobs:
       - name: Combine SARIF runs
         shell: bash
         run: |
-          jq '.runs |= (
-            map(
-              (.tool.driver.rules // []) as $rules |
-              (.artifacts // []) as $arts |
-              .results |= (
-                if . == null then [] else
-                  map(
-                    (if .ruleId == null and (.ruleIndex // -1) >= 0 then .ruleId = ($rules[.ruleIndex].id // .ruleId) else . end) |
-                    if .ruleId != null then del(.ruleIndex) else . end |
-                    walk(
-                      if type == "object" and (.artifactLocation | type == "object") then
-                        .artifactLocation |= (
-                          (if .uri == null and (.index // -1) >= 0 then .uri = ($arts[.index].location.uri // .uri) else . end) |
-                          if .uri != null then del(.index) else . end
-                        )
-                      else . end
-                    )
+          jq '
+            def resolve_art($arts):
+              walk(
+                if type == "object" and (.artifactLocation | type == "object") then
+                  .artifactLocation |= (
+                    (if .uri == null and (.index // -1) >= 0 then .uri = ($arts[.index].location.uri // .uri) else . end) |
+                    if .uri != null then del(.index) else . end
                   )
-                end
+                else . end
+              );
+            def remap_bases($map):
+              if ($map | length) == 0 then . else
+                walk(
+                  if type == "object" and (.uriBaseId | type == "string") and ($map[.uriBaseId] != null) then
+                    .uriBaseId = $map[.uriBaseId]
+                  else . end
+                )
+              end;
+            def unique_base_key($k; $bases; $idx):
+              "\($k)_\($idx)" | until($bases[.] == null; . + "_");
+            .runs |= (
+              map(
+                (.tool.driver.rules // []) as $rules |
+                (.artifacts // []) as $arts |
+                .results |= (
+                  if . == null then [] else
+                    map(
+                      (if .ruleId == null and (.ruleIndex // -1) >= 0 then .ruleId = ($rules[.ruleIndex].id // .ruleId) else . end) |
+                      if .ruleId != null then del(.ruleIndex) else . end |
+                      resolve_art($arts) |
+                      del(.partialFingerprints)
+                    )
+                  end
+                ) |
+                if .invocations then .invocations |= map(resolve_art($arts)) else . end
+              ) |
+              group_by(.tool.driver.name) |
+              map(
+                reduce .[] as $run (
+                  {"runs": [], "bases": {}, "idx": 0};
+                  .idx as $idx |
+                  ($run.originalUriBaseIds // {}) as $r_bases |
+                  (reduce ($r_bases | keys[]) as $k (
+                    {"bases": .bases, "remap": {}};
+                    ($r_bases[$k]) as $v |
+                    if (.bases[$k] == null) or (.bases[$k] == $v) then
+                      .bases[$k] = $v
+                    else
+                      unique_base_key($k; .bases; $idx) as $nk |
+                      .bases[$nk] = $v |
+                      .remap[$k] = $nk
+                    end
+                  )) as $res |
+                  ($run | remap_bases($res.remap)) as $fixed_run |
+                  {"runs": (.runs + [$fixed_run]), "bases": $res.bases, "idx": ($idx + 1)}
+                ) |
+                .runs[0] as $first |
+                .bases as $uri_bases |
+                ($first + {
+                  "tool": ($first.tool + {
+                    "driver": ($first.tool.driver + {
+                      "rules": ([.runs[].tool.driver.rules[]?] | unique_by(.id))
+                    })
+                  }),
+                  "results": ([.runs[].results[]?] | unique),
+                  "artifacts": ([.runs[].artifacts[]?] | unique),
+                  "invocations": ([.runs[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
+                } + (if ($uri_bases | length) > 0 then {"originalUriBaseIds": $uri_bases} else {} end))
               )
-            ) |
-            group_by(.tool.driver.name) |
-            map(
-              .[0] as $first |
-              ([.[].originalUriBaseIds? | select(. != null)] | if length > 0 then add else null end) as $uri_bases |
-              ($first + {
-                "tool": ($first.tool + {
-                  "driver": ($first.tool.driver + {
-                    "rules": ([.[].tool.driver.rules[]?] | unique_by(.id))
-                  })
-                }),
-                "results": ([.[].results[]?] | unique | map(del(.partialFingerprints))),
-                "artifacts": ([.[].artifacts[]?] | unique),
-                "invocations": ([.[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
-              } + (if $uri_bases != null then {"originalUriBaseIds": $uri_bases} else {} end))
             )
-          )' "${{ runner.temp }}/results.sarif" > "${{ runner.temp }}/results-combined.sarif"
+          ' "${{ runner.temp }}/results.sarif" > "${{ runner.temp }}/results-combined.sarif"
 
       # Upload the SARIF file generated in the previous step
       - name: Upload SARIF results file
