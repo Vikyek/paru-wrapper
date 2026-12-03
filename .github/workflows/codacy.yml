@@ -133,6 +133,17 @@ jobs:
                       .workingDirectory |= resolve_loc($arts)
                     else . end
                   )
+                else . end |
+                if (.tool.driver.rules | type == "array") then
+                  .tool.driver.rules |= map(
+                    if (.relationships | type == "array") then
+                      .relationships |= map(
+                        if (.target | type == "object") and (.target.toolComponent == null) then
+                          .target |= resolve_rule_ref($rules)
+                        else . end
+                      )
+                    else . end
+                  )
                 else . end
               ) |
               group_by(.tool.driver.name) |
