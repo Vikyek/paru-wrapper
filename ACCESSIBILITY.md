@@ -14,13 +14,13 @@ and braille displays.
   or output is redirected.
 - **Keyboard-only operation**: All wrapper workflows operate strictly through
   standard CLI flags and terminal prompts without mouse-only interfaces.
-- **Readable documentation**: Complete usage, flags, plugins, and environment
-  variables are available in plain text through `--wrapper-help`,
-  `man paru-wrapper`, and `README.md`.
-- **Stream and automation preservation**: Upstream `paru` and `pacman`
-  standard input, output, error streams, and `--noconfirm` flags (including
-  `paru-wrapper-gittinator`) are preserved without altering upstream
-  interactive accessibility.
+- **Readable documentation**: Core usage, wrapper options, plugins, and
+  configuration variables are documented in plain text via `--wrapper-help`,
+  `man paru-wrapper`, and `README.md`. `paru-wrapper` also respects `NO_COLOR`
+  when set.
+- **Stream preservation**: Standard input, output, error streams, and upstream
+  `paru` or `pacman` flags pass through unchanged during normal wrapper
+  execution (see Known limitations for `paru-wrapper-gittinator`).
 
 Because `paru-wrapper` is a terminal CLI tool rather than a web or graphical
 interface, no formal WCAG or third-party accessibility audit has been
@@ -38,8 +38,10 @@ performed.
 ## Reporting accessibility issues
 
 To report an accessibility barrier or request help, open an issue on
-[GitHub Issues](https://github.com/Vikyek/paru-wrapper/issues) or send an
-email to [vika.jedr@gmail.com](mailto:vika.jedr@gmail.com).
+[GitHub Issues](https://github.com/Vikyek/paru-wrapper/issues) or email
+[vika.jedr@gmail.com](mailto:vika.jedr@gmail.com). Redact any secrets, tokens,
+or private endpoints before posting commands or terminal output publicly; send
+reports containing sensitive details that cannot be redacted by email instead.
 
 Sharing any of the following details helps reproduce the barrier (all fields
 are optional, screenshots are never required, and no disability disclosure is
@@ -67,14 +69,19 @@ plugin hooks, or documentation change.
 
 ## Supported environments
 
-`paru-wrapper` targets Arch Linux and Arch-based distributions across `bash`,
-`zsh`, and `fish` shells, standard terminal emulators, Linux virtual consoles
-(TTY), and SSH sessions. Standard terminal text streams are compatible with
+`paru-wrapper` scripts target Arch Linux `bash` environments across standard
+terminal emulators, Linux virtual consoles (TTY), and SSH sessions. Support for
+`zsh` and `fish` is limited to optional shell completion integration via
+`paru-completion-hook`. Standard terminal text streams are compatible with
 terminal screen readers and braille displays, though specific assistive
 software combinations have not been individually audited.
 
 ## Known limitations
 
+- Invoking `paru-wrapper-gittinator` with `--noconfirm` replaces caller `stdin`
+  by piping automatic confirmation (`yes`) into Gittinator and `paru`, so
+  interactive prompts (including package-removal confirmations) are accepted
+  automatically in that mode.
 - Interactive package menus, PKGBUILD diffs, build logs, and elevation prompts
   are passed directly from upstream `paru`, `pacman`, `makepkg`, and `sudo`, so
   formatting during those phases depends on upstream tools.
