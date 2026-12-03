@@ -66,10 +66,18 @@ jobs:
                 ($arts[.index].location + .)
               else . end |
               if .uri != null then del(.index) else . end;
-            def resolve_art($arts):
+            def resolve_rule_ref($rules):
+              (if .id == null and (.index // -1) >= 0 and ($rules[.index].id? != null) then
+                .id = $rules[.index].id
+              else . end) |
+              if .id != null or (.index // 0) < 0 then del(.index) else . end;
+            def resolve_art($arts; $rules):
               walk(
-                if type == "object" and (.artifactLocation | type == "object") then
-                  .artifactLocation |= resolve_loc($arts)
+                if type == "object" then
+                  (if (.artifactLocation | type == "object") then .artifactLocation |= resolve_loc($arts) else . end) |
+                  (if (.associatedRule | type == "object") then .associatedRule |= resolve_rule_ref($rules) else . end) |
+                  (if (.descriptor | type == "object") then .descriptor |= resolve_rule_ref($rules) else . end) |
+                  (if (.rule | type == "object") then .rule |= resolve_rule_ref($rules) else . end)
                 else . end
               );
             def remap_bases($map):
@@ -113,14 +121,14 @@ jobs:
                     map(
                       (if .ruleId == null and (.ruleIndex // -1) >= 0 then .ruleId = ($rules[.ruleIndex].id // .ruleId) else . end) |
                       if .ruleId != null or (.ruleIndex // 0) < 0 then del(.ruleIndex) else . end |
-                      resolve_art($arts) |
+                      resolve_art($arts; $rules) |
                       del(.partialFingerprints)
                     )
                   end
                 ) |
                 if .invocations then
                   .invocations |= map(
-                    resolve_art($arts) |
+                    resolve_art($arts; $rules) |
                     if (.workingDirectory | type == "object") then
                       .workingDirectory |= resolve_loc($arts)
                     else . end
