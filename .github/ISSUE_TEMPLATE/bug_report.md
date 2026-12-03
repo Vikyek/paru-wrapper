@@ -21,14 +21,16 @@ List the exact CLI command and steps to reproduce the issue:
 A clear and concise description of what you expected to happen.
 
 **Terminal output**
-Paste the command and relevant terminal output below:
+Paste the command and relevant output below. Redact any secrets, tokens, or
+private URLs before submitting:
 
 ```text
 <command and output>
 ```
 
 **Environment**
-Provide your local Arch Linux and tool details:
+Provide your local Arch Linux and tool details. Redact any secrets or private
+endpoints from `PARU_WRAPPER_*` values before submitting:
 
 - Distribution (for example, Arch Linux, EndeavourOS, CachyOS):
 - Shell (for example, bash, zsh, fish):
