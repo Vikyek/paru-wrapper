@@ -39,6 +39,7 @@ jobs:
     permissions:
       contents: write
       actions: write
+      pull-requests: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -46,13 +47,45 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
 
+      - name: Import GPG key
+        id: import-gpg
+        if: env.GPG_PRIVATE_KEY != ''
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          git_user_signingkey: true
+          git_commit_gpgsign: true
+          git_tag_gpgsign: true
+
       - name: Bump version, commit, tag, and trigger release
         env:
           GH_PAT: ${{ secrets.GH_PAT }}
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           BUMP_TYPE: ${{ inputs.bump_type || 'auto' }}
+          GPG_NAME: ${{ steps.import-gpg.outputs.name }}
+          GPG_EMAIL: ${{ steps.import-gpg.outputs.email }}
+          GPG_KEYID: ${{ steps.import-gpg.outputs.keyid }}
         run: |
           set -euo pipefail
+
+          OLD_VER=$(grep -Po '^[[:space:]]*pkgver=\K[^\s#]+' PKGBUILD | head -n 1 | tr -d '\042\047')
+          if [ -z "$OLD_VER" ]; then
+            echo "ERROR: Failed to read current pkgver from PKGBUILD." >&2
+            exit 1
+          fi
+
+          # Avoid double-bumping when PKGBUILD already holds an untagged version waiting for auto-tag
+          if [ "$BUMP_TYPE" = "auto" ]; then
+            LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)
+            if [ -n "$LAST_TAG" ] && [ "v${OLD_VER}" != "$LAST_TAG" ]; then
+              if ! git ls-remote --exit-code --tags origin "refs/tags/v${OLD_VER}" >/dev/null 2>&1; then
+                echo "Skipping auto-bump: PKGBUILD version ${OLD_VER} is already ahead of ${LAST_TAG} and awaiting tagging."
+                exit 0
+              fi
+            fi
+          fi
 
           bash scripts/bump-version.sh "$BUMP_TYPE"
 
@@ -75,23 +108,90 @@ jobs:
             exit 0
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -n "${GPG_NAME:-}" ] && [ -n "${GPG_EMAIL:-}" ]; then
+            git config user.name "${GPG_NAME}"
+            git config user.email "${GPG_EMAIL}"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+          fi
 
           git add -u
-          git commit -m "chore(release): bump version to ${TAG}"
-          git tag -d "${TAG}" 2>/dev/null || true
-          git tag -a "${TAG}" -m "Release ${TAG}"
+          if [ -n "${GPG_KEYID:-}" ]; then
+            git commit -S -m "chore(release): bump version to ${TAG} [skip bump]"
+          else
+            git commit -m "chore(release): bump version to ${TAG} [skip bump]"
+          fi
 
-          git push origin HEAD:main
-          git push origin "refs/tags/${TAG}"
-          echo "Successfully pushed main and tag ${TAG} to origin."
+          push_err=$(mktemp)
+          trap 'rm -f "$push_err"' EXIT
 
-          # Dispatch aur-release workflow if GH_PAT was not set and workflow exists
-          if [ -z "${GH_PAT:-}" ] && [ -f .github/workflows/aur-release.yml ]; then
-            echo "GH_PAT not provided; dispatching aur-release.yml explicitly via GitHub CLI..."
-            sleep 2
-            gh workflow run aur-release.yml --ref "${TAG}" || (sleep 3 && gh workflow run aur-release.yml --ref "${TAG}") || echo "Warning: Failed to dispatch aur-release.yml"
-          elif [ -n "${GH_PAT:-}" ]; then
-            echo "Tag pushed with GH_PAT; tag push event will trigger aur-release.yml automatically."
+          DIRECT_PUSHED=false
+          if git push origin HEAD:main 2>"$push_err"; then
+            DIRECT_PUSHED=true
+          else
+            echo "Direct push to main was declined by repository rules; falling back to release PR."
+            sed 's/^/  /' "$push_err"
+          fi
+
+          if [ "$DIRECT_PUSHED" = true ]; then
+            git tag -d "${TAG}" 2>/dev/null || true
+            if [ -n "${GPG_KEYID:-}" ]; then
+              git tag -s -a "${TAG}" -m "Release ${TAG}"
+            else
+              git tag -a "${TAG}" -m "Release ${TAG}"
+            fi
+
+            git push origin "refs/tags/${TAG}"
+            echo "Successfully pushed main and tag ${TAG} to origin."
+
+            # Dispatch aur-release workflow if GH_PAT was not set and workflow exists
+            if [ -z "${GH_PAT:-}" ] && [ -f .github/workflows/aur-release.yml ]; then
+              echo "GH_PAT not provided; dispatching aur-release.yml explicitly via GitHub CLI..."
+              sleep 2
+              gh workflow run aur-release.yml --ref "${TAG}" || (sleep 3 && gh workflow run aur-release.yml --ref "${TAG}") || echo "Warning: Failed to dispatch aur-release.yml"
+            elif [ -n "${GH_PAT:-}" ]; then
+              echo "Tag pushed with GH_PAT; tag push event will trigger aur-release.yml automatically."
+            fi
+          else
+            EXISTING_PR=$(gh pr list --state open --base main --json number,url,title \
+              --jq ".[] | select(.title | startswith(\"chore(release): bump version to ${TAG}\")) | .url" | head -n 1 || true)
+            if [ -n "$EXISTING_PR" ]; then
+              echo "Open release bump PR for ${TAG} already exists: ${EXISTING_PR}"
+              exit 0
+            fi
+
+            BRANCH="chore/release-${TAG}"
+            if git ls-remote --exit-code --heads origin "refs/heads/${BRANCH}" >/dev/null 2>&1; then
+              BRANCH="chore/release-${TAG}-${GITHUB_RUN_ID:-$(date +%s)}"
+            fi
+
+            git checkout -b "${BRANCH}"
+            git push origin "HEAD:refs/heads/${BRANCH}"
+
+            PR_BODY=$(printf 'Automated version bump from `%s` to `%s` (`%s`).\n\nOnce merged into `main`, `auto-tag.yml` will create tag `%s` and trigger `aur-release.yml`.' \
+              "$OLD_VER" "$NEW_VER" "$TAG" "$TAG")
+            PR_URL=$(gh pr create \
+              --base main \
+              --head "${BRANCH}" \
+              --title "chore(release): bump version to ${TAG} [skip bump]" \
+              --body "$PR_BODY")
+            echo "Created release bump PR: ${PR_URL}"
+
+            OLD_PRS=$(gh pr list --state open --base main --json number,title \
+              --jq ".[] | select((.title | startswith(\"chore(release): bump version to v\")) and ((.title | startswith(\"chore(release): bump version to ${TAG}\")) | not)) | .number" || true)
+            for old_pr in $OLD_PRS; do
+              gh pr close "$old_pr" --comment "Superseded by ${PR_URL} (${TAG})." || true
+            done
+
+            # PRs created with GITHUB_TOKEN do not automatically trigger pull_request workflows.
+            if [ -z "${GH_PAT:-}" ]; then
+              echo "GH_PAT not provided; dispatching CI workflows on ${BRANCH}..."
+              sleep 2
+              for wf in test.yml secret-scanner.yml codeql.yml aur-release.yml codacy.yml; do
+                if [ -f ".github/workflows/${wf}" ]; then
+                  gh workflow run "${wf}" --ref "${BRANCH}" || echo "Warning: Failed to dispatch ${wf}"
+                fi
+              done
+            fi
           fi
