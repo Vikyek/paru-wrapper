@@ -37,7 +37,7 @@ jobs:
     steps:
       # Checkout the repository to the GitHub Actions runner
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # Execute Codacy Analysis CLI and generate a SARIF output with the security issues identified during the analysis
       - name: Run Codacy Analysis CLI
@@ -47,8 +47,9 @@ jobs:
           # You can also omit the token and run the tools that support default configurations
           project-token: ${{ secrets.CODACY_PROJECT_TOKEN }}
           verbose: true
-          output: results.sarif
+          output: ${{ runner.temp }}/results.sarif
           format: sarif
+          skip-uncommitted-files-check: true
           # Adjust severity of non-security issues
           gh-code-scanning-compat: true
           # Force 0 exit code to allow SARIF file generation
@@ -59,20 +60,148 @@ jobs:
       - name: Combine SARIF runs
         shell: bash
         run: |
-          jq '.runs |= (
-            group_by(.tool.driver.name) |
-            map(
-              .[0] as $first |
-              $first + {
-                "results": ([.[].results[]? | if .ruleIndex == -1 then del(.ruleIndex) else . end] | unique),
-                "artifacts": ([.[].artifacts[]?] | unique),
-                "invocations": ([.[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
-              }
+          jq '
+            def resolve_loc($arts):
+              if (.index // -1) >= 0 and ($arts[.index].location? != null) then
+                ($arts[.index].location + .)
+              else . end |
+              if .uri != null then del(.index) else . end;
+            def resolve_rule_ref($rules):
+              (if .id == null and (.index // -1) >= 0 and ($rules[.index].id? != null) then
+                .id = $rules[.index].id
+              else . end) |
+              if .id != null or (.index // 0) < 0 then del(.index) else . end;
+            def resolve_art($arts; $rules):
+              walk(
+                if type == "object" then
+                  (if (.artifactLocation | type == "object") then .artifactLocation |= resolve_loc($arts) else . end) |
+                  (if (.associatedRule | type == "object") then .associatedRule |= resolve_rule_ref($rules) else . end) |
+                  (if (.descriptor | type == "object") then .descriptor |= resolve_rule_ref($rules) else . end) |
+                  (if (.rule | type == "object") then .rule |= resolve_rule_ref($rules) else . end)
+                else . end
+              );
+            def remap_bases($map):
+              if ($map | length) == 0 then . else
+                walk(
+                  if type == "object" and (.uriBaseId | type == "string") and ($map[.uriBaseId] != null) then
+                    .uriBaseId = $map[.uriBaseId]
+                  else . end
+                )
+              end;
+            def unique_base_key($k; $taken; $idx):
+              "\($k)_\($idx)" | until($taken[.] == null; . + "_");
+            def dedup_artifacts:
+              until(
+                (unique | length) == length;
+                . as $cur |
+                (reduce range(0; length) as $i (
+                  {"arts": [], "map": {}};
+                  $cur[$i] as $a |
+                  (.arts | index($a)) as $found |
+                  if $found != null then
+                    .map[($i | tostring)] = $found
+                  else
+                    (.arts | length) as $ni |
+                    .arts += [$a] |
+                    .map[($i | tostring)] = $ni
+                  end
+                )) as $r |
+                $r.arts | map(
+                  if (.parentIndex // -1) >= 0 then
+                    .parentIndex = ($r.map[(.parentIndex | tostring)] // .parentIndex)
+                  else . end
+                )
+              );
+            .runs |= (
+              map(
+                (.tool.driver.rules // []) as $rules |
+                (.artifacts // []) as $arts |
+                .results |= (
+                  if . == null then [] else
+                    map(
+                      (if .ruleId == null and (.ruleIndex // -1) >= 0 then .ruleId = ($rules[.ruleIndex].id // .ruleId) else . end) |
+                      if .ruleId != null or (.ruleIndex // 0) < 0 then del(.ruleIndex) else . end |
+                      resolve_art($arts; $rules) |
+                      del(.partialFingerprints)
+                    )
+                  end
+                ) |
+                if .invocations then
+                  .invocations |= map(
+                    resolve_art($arts; $rules) |
+                    if (.workingDirectory | type == "object") then
+                      .workingDirectory |= resolve_loc($arts)
+                    else . end
+                  )
+                else . end |
+                if (.tool.driver.rules | type == "array") then
+                  .tool.driver.rules |= map(
+                    if (.relationships | type == "array") then
+                      .relationships |= map(
+                        if (.target | type == "object") and (.target.toolComponent == null) then
+                          .target |= resolve_rule_ref($rules)
+                        else . end
+                      )
+                    else . end
+                  )
+                else . end
+              ) |
+              group_by(.tool.driver.name) |
+              map(
+                reduce .[] as $run (
+                  {"runs": [], "bases": {}, "arts": [], "idx": 0};
+                  .idx as $idx |
+                  .bases as $prev_bases |
+                  (.arts | length) as $art_off |
+                  ($run.originalUriBaseIds // {}) as $r_bases |
+                  ({
+                    "taken": ($prev_bases + $r_bases),
+                    "remap": {},
+                    "changed": true
+                  } | until(.changed | not;
+                    .changed = false |
+                    reduce ($r_bases | keys[]) as $k (.;
+                      if .remap[$k] == null then
+                        .remap as $cur_remap |
+                        ($r_bases[$k] | remap_bases($cur_remap)) as $v |
+                        if ($prev_bases[$k] != null) and ($prev_bases[$k] != $v) then
+                          unique_base_key($k; .taken; $idx) as $nk |
+                          .taken[$nk] = $v |
+                          .remap[$k] = $nk |
+                          .changed = true
+                        else . end
+                      else . end
+                    )
+                  )) as $res |
+                  ($run | remap_bases($res.remap)) as $fixed_run |
+                  (reduce ($r_bases | keys[]) as $k (
+                    {};
+                    ($res.remap[$k] // $k) as $dest |
+                    ($r_bases[$k] | remap_bases($res.remap)) as $val |
+                    if $prev_bases[$dest] == $val then . else .[$dest] = $val end
+                  )) as $fixed_add |
+                  ($fixed_run.artifacts // [] | map(if (.parentIndex // -1) >= 0 then .parentIndex += $art_off else . end)) as $shifted_arts |
+                  {"runs": (.runs + [$fixed_run]), "bases": ($prev_bases + $fixed_add), "arts": (.arts + $shifted_arts), "idx": ($idx + 1)}
+                ) |
+                .runs[0] as $first |
+                .bases as $uri_bases |
+                (.arts | dedup_artifacts) as $merged_arts |
+                ($first + {
+                  "tool": ($first.tool + {
+                    "driver": ($first.tool.driver + {
+                      "rules": ([.runs[].tool.driver.rules[]?] | unique_by(.id))
+                    })
+                  }),
+                  "results": ([.runs[].results[]?] | unique),
+                  "artifacts": $merged_arts,
+                  "invocations": ([.runs[].invocations[]? | if .workingDirectory.uri == "file:///codacy" then del(.workingDirectory) else . end])
+                } + (if ($uri_bases | length) > 0 then {"originalUriBaseIds": $uri_bases} else {} end))
+              )
             )
-          )' results.sarif > results-combined.sarif
+          ' "${{ runner.temp }}/results.sarif" > "${{ runner.temp }}/results-combined.sarif"
 
       # Upload the SARIF file generated in the previous step
       - name: Upload SARIF results file
         uses: github/codeql-action/upload-sarif@v4
         with:
-          sarif_file: results-combined.sarif
+          sarif_file: ${{ runner.temp }}/results-combined.sarif
