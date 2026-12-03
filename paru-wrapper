@@ -1831,6 +1831,20 @@ _is_passthrough_target() {
     return 1
 }
 
+# Write safely quoted repository configuration values to paru-wrapper.conf
+_write_repo_config() {
+    local config_dir="$1"
+    local repo_name="$2"
+    local repo_db="$3"
+    local proj_dir="$4"
+    mkdir -p "$config_dir"
+    cat << EOF > "$config_dir/paru-wrapper.conf"
+PARU_WRAPPER_REPO=${repo_name@Q}
+PARU_WRAPPER_REPO_DB=${repo_db@Q}
+PARU_WRAPPER_PROJECTS_DIR=${proj_dir@Q}
+EOF
+}
+
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 # Handle initialization commands
 if [ "${1:-}" = "--init-repo" ]; then
@@ -1871,13 +1885,7 @@ EOF
     fi
 
     CONFIG_DIR="$HOME/.config/paru-wrapper"
-    mkdir -p "$CONFIG_DIR"
-
-    cat << EOF > "$CONFIG_DIR/paru-wrapper.conf"
-PARU_WRAPPER_REPO="$REPO_NAME"
-PARU_WRAPPER_REPO_DB="$REPO_DB"
-PARU_WRAPPER_PROJECTS_DIR="$PROJ_DIR"
-EOF
+    _write_repo_config "$CONFIG_DIR" "$REPO_NAME" "$REPO_DB" "$PROJ_DIR"
     echo "Configuration written to $CONFIG_DIR/paru-wrapper.conf"
     echo ""
     echo "To use this repository, please add the following to /etc/pacman.conf:"
@@ -1901,13 +1909,7 @@ if [ "${1:-}" = "--connect-repo" ]; then
     REPO_DB="$REPO_DIR/$REPO_NAME.db.tar.gz"
 
     CONFIG_DIR="$HOME/.config/paru-wrapper"
-    mkdir -p "$CONFIG_DIR"
-
-    cat << EOF > "$CONFIG_DIR/paru-wrapper.conf"
-PARU_WRAPPER_REPO="$REPO_NAME"
-PARU_WRAPPER_REPO_DB="$REPO_DB"
-PARU_WRAPPER_PROJECTS_DIR="$PROJ_DIR"
-EOF
+    _write_repo_config "$CONFIG_DIR" "$REPO_NAME" "$REPO_DB" "$PROJ_DIR"
     echo "Configuration written to $CONFIG_DIR/paru-wrapper.conf"
     echo ""
     echo "To connect to this repository, please add the following to /etc/pacman.conf:"
