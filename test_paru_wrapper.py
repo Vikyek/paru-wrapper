@@ -2549,6 +2549,73 @@ exit 0
         self.assertNotIn("repo-needed-dep", log)
         self.assertIn("paru:--pacman /usr/bin/pacman-wrapper -S target-aur", log)
 
+    def test_orphan_dep_resolution_forces_c_locale_and_strips_ansi_colors(self):
+        """Dependency parsing handles colored -Si output and forces LC_ALL=C on upgrade queries."""
+        trace_file = os.path.join(self.tmpdir.name, "locale_ansi_trace.log")
+        self._write_exec(
+            "pacman",
+            f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-Qtdq" ]]; then
+    printf 'repo-dep\\naur-dep\\ntrue-orphan\\n'
+    exit 0
+fi
+if [[ "${{1:-}}" == "-Sl" || "${{1:-}}" == "-Slq" ]]; then
+    echo "core repo-pkg 1.0-1"
+    exit 0
+fi
+if [[ "${{1:-}}" == "-Si" ]]; then
+    if [[ "${{LC_ALL:-}}" != "C" ]]; then
+        printf '\\033[0;1mNazwa           :\\033[0m repo-pkg\\n\\033[0;1mZależy od       :\\033[0m repo-dep\\n'
+    else
+        printf '\\033[0;1mName            :\\033[0m repo-pkg\\n\\033[0;1mDepends On      :\\033[0m \\033[0mrepo-dep>=1.0\\n\\033[0;1mOptional Deps   :\\033[0m ignored-opt: detail\\n'
+    fi
+    exit 0
+fi
+if [[ "${{1:-}}" == "-Rns" ]]; then
+    echo "pacman-Rns:$*" >> "{trace_file}"
+    exit 0
+fi
+exit 0
+""",
+        )
+        self._write_exec("sudo", '#!/usr/bin/env bash\n"$@"\n')
+        mock_paru = self._write_exec(
+            "mock-paru",
+            f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-Quq" ]]; then
+    printf 'repo-pkg\\naur-pkg\\n'
+    exit 0
+fi
+if [[ "${{1:-}}" == "--aur" && "${{2:-}}" == "-Si" ]]; then
+    if [[ "${{LC_ALL:-}}" != "C" ]]; then
+        printf '\\033[1mNazwa           : \\033[0maur-pkg\\n\\033[1mZależy od       : \\033[0maur-dep\\n'
+    else
+        printf '\\033[1mName            : \\033[0maur-pkg\\n\\033[1mDepends On      : \\033[0maur-dep\\n\\033[1mCheck Deps      : \\033[0mNone\\n'
+    fi
+    exit 0
+fi
+echo "paru:$*" >> "{trace_file}"
+exit 0
+""",
+        )
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        env["LC_ALL"] = "en_US.UTF-8"
+        env["LANG"] = "en_US.UTF-8"
+        res = subprocess.run(
+            [PARU_WRAPPER_PATH, "-Syu"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        with open(trace_file, encoding="utf-8") as f:
+            log = f.read()
+        self.assertIn("pacman-Rns:-Rns --noconfirm -- true-orphan", log)
+        self.assertNotIn("repo-dep", log)
+        self.assertNotIn("aur-dep", log)
+        self.assertNotIn("ignored-opt", log)
+
     def test_projects_pull_continues_after_git_pull_failure(self):
         """A failing git pull --ff-only in one project must not abort 25-projects-pull.sh under set -e."""
         proj_dir = os.path.join(self.tmpdir.name, "Projects")

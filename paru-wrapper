@@ -1136,7 +1136,7 @@ _disable_pacman_hooks() {
 }
 
 _parse_si_deps() {
-    awk '/^(Depends On|Depends|Make Deps|Make Depends|Check Deps)[[:space:]]*:/ { in_depends = 1; sub(/^[^:]*:[[:space:]]*/, ""); print; next } /^[A-Z][a-zA-Z -]*[[:space:]]*:/ { in_depends = 0 } in_depends { sub(/^[[:space:]]+/, ""); print }' | tr ' ' '\n' | sed '/^$/d; s/[<>=].*//; /^[Nn]one$/d' | sort -u || true
+    LC_ALL=C awk '{ gsub(/\033(\[[0-9;?]*[A-Za-z]|\([AB012])/, "") } /^(Depends On|Depends|Make Deps|Make Depends|Check Deps)[[:space:]]*:/ { in_depends = 1; sub(/^[^:]*:[[:space:]]*/, ""); print; next } /^[A-Z][a-zA-Z -]*[[:space:]]*:/ { in_depends = 0 } in_depends { sub(/^[[:space:]]+/, ""); print }' | tr ' ' '\n' | LC_ALL=C sed '/^$/d; s/[<>=].*//; /^[Nn]one$/d' | LC_ALL=C sort -u || true
 }
 
 # Purge corrupted paru clone cache directories (missing/broken .git or unreadable objects)
@@ -2555,7 +2555,7 @@ if [ "$is_transaction" = true ]; then
         new_deps=""
         if [[ -n "$upgrades" ]]; then
             # Query pacman sync database for repository packages dependencies (including make dependencies if available)
-            repo_deps=$(echo "$upgrades" | xargs -r pacman -Si 2>/dev/null | _parse_si_deps || true)
+            repo_deps=$(echo "$upgrades" | LC_ALL=C xargs -r pacman -Si 2>/dev/null | _parse_si_deps || true)
             
             # Query AUR RPC (or paru info) for AUR package dependencies and makedepends
             aur_deps=""
@@ -2568,7 +2568,7 @@ if [ "$is_transaction" = true ]; then
             fi
             aur_upgrades=$(echo "$upgrades" | grep -vFf <(echo "$official_pkgs_list") || true)
             if [[ -n "$aur_upgrades" ]]; then
-                aur_deps=$(echo "$aur_upgrades" | xargs -r "${PARU_BIN:-/usr/bin/paru}" --aur -Si 2>/dev/null | _parse_si_deps || true)
+                aur_deps=$(echo "$aur_upgrades" | LC_ALL=C xargs -r "${PARU_BIN:-/usr/bin/paru}" --aur -Si 2>/dev/null | _parse_si_deps || true)
             fi
 
             new_deps=$(echo -e "${repo_deps}\n${aur_deps}" | sort -u || true)
