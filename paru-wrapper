@@ -2101,6 +2101,15 @@ if [ "$is_transaction" = true ]; then
         mkdir -p "$CACHE_DIR"
     fi
 
+    _fnm_state_dir="${_PW_INVOKING_HOME:-$HOME}/.cache/paru-wrapper"
+    _fnm_state_file="${_fnm_state_dir}/fnm_integration.$$"
+    if [ -n "${PARU_WRAPPER_FNM_INTEGRATION+x}" ]; then
+        run_as_build_user mkdir -p "$_fnm_state_dir"
+        run_as_build_user bash -c 'printf "%s\n" "$1" > "$2"' _ "$PARU_WRAPPER_FNM_INTEGRATION" "$_fnm_state_file"
+    else
+        run_as_build_user rm -f "$_fnm_state_file" 2>/dev/null || true
+    fi
+
     declare -a _batch_cleanup_dirs=()
     if [ "$is_anneal" = true ] || [ "${FORCE_REBUILD:-0}" = "1" ]; then
         if [ "$DRY_RUN" = true ]; then
@@ -2124,6 +2133,9 @@ if [ "$is_transaction" = true ]; then
             _batch_cleanup_dirs=()
         fi
         rm -f "$CACHE_DIR/paru_total_packages" "$CACHE_DIR/paru_completed_packages" "${_CURRENT_ATTEMPT_MARKER:-}" 2>/dev/null || true
+        if [ -n "${_fnm_state_file:-}" ]; then
+            run_as_build_user rm -f "$_fnm_state_file" 2>/dev/null || true
+        fi
 
         # Automatically update custom repository database with any packages built during the wrapper run
         if [ -n "$PARU_WRAPPER_REPO" ] && [ -f "$start_marker" ]; then
