@@ -39,9 +39,9 @@ performed.
 
 To report an accessibility barrier or request help, open an issue on
 [GitHub Issues](https://github.com/Vikyek/paru-wrapper/issues) or email
-[vika.jedr@gmail.com](mailto:vika.jedr@gmail.com). Redact any secrets, tokens,
-or private endpoints before posting commands or terminal output publicly; send
-reports containing sensitive details that cannot be redacted by email instead.
+[vika.jedr@gmail.com](mailto:vika.jedr@gmail.com). Always redact secrets,
+tokens, and private endpoints before sharing commands or terminal output on any
+channel, and never send credentials by email.
 
 Sharing any of the following details helps reproduce the barrier (all fields
 are optional, screenshots are never required, and no disability disclosure is
