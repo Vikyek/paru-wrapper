@@ -14,10 +14,11 @@ and braille displays.
   or output is redirected.
 - **Keyboard-only operation**: All wrapper workflows operate strictly through
   standard CLI flags and terminal prompts without mouse-only interfaces.
-- **Readable documentation**: Core usage, wrapper options, plugins, and
-  configuration variables are documented in plain text via `--wrapper-help`,
-  `man paru-wrapper`, and `README.md`. `paru-wrapper` also respects `NO_COLOR`
-  when set.
+- **Readable documentation**: Plain-text documentation is available via
+  `--wrapper-help`, `man paru-wrapper`, and `README.md`. Because individual
+  guides cover different subsets of flags and settings, consult all three
+  references when looking up configuration options (`paru-wrapper` also honors
+  `NO_COLOR`).
 - **Stream preservation**: Upstream `paru` and `pacman` output streams and
   interactive commands pass through during standard package operations (see
   Known limitations for automated `stdin` paths).
