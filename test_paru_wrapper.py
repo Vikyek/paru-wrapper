@@ -663,6 +663,55 @@ exit 1
         self.assertFalse(os.path.exists(makepkg_marker), "makepkg ran despite verify_pkg danger > 0!")
         self.assertIn("ORIG_HEAD..HEAD", res.stderr)
 
+    def test_repo_config_generation_prevents_command_injection(self):
+        """--init-repo and --connect-repo safely quote shell metacharacters in paru-wrapper.conf."""
+        pwn_marker = os.path.join(self.tmpdir.name, "conf_pwned")
+        repo_dir = os.path.join(self.tmpdir.name, "repo with spaces")
+        os.makedirs(repo_dir, exist_ok=True)
+        evil_name = 'myrepo"; touch conf_pwned; #'
+        evil_proj = f"{self.tmpdir.name}/proj'$(touch '{pwn_marker}')`id`"
+        expected_db = f"{repo_dir}/{evil_name}.db.tar.gz"
+
+        # Pre-create db file so --init-repo skips makepkg while still writing paru-wrapper.conf
+        with open(expected_db, "w", encoding="utf-8") as f:
+            f.write("")
+
+        env = os.environ.copy()
+        env["HOME"] = self.home_dir
+
+        for flag in ("--init-repo", "--connect-repo"):
+            conf_path = os.path.join(self.home_dir, ".config", "paru-wrapper", "paru-wrapper.conf")
+            if os.path.exists(conf_path):
+                os.remove(conf_path)
+            res = subprocess.run(
+                [PARU_WRAPPER_PATH, flag, evil_name, repo_dir, evil_proj],
+                env=env,
+                cwd=self.tmpdir.name,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertTrue(os.path.isfile(conf_path))
+
+            sourced = subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'source "{conf_path}"\n'
+                    'printf "%s\\n%s\\n%s\\n" "$PARU_WRAPPER_REPO" "$PARU_WRAPPER_REPO_DB" "$PARU_WRAPPER_PROJECTS_DIR"',
+                ],
+                env=env,
+                cwd=self.tmpdir.name,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(sourced.returncode, 0, msg=sourced.stderr)
+            self.assertFalse(os.path.exists(pwn_marker), f"{flag} allowed command injection when sourcing config!")
+            self.assertEqual(
+                sourced.stdout.splitlines(),
+                [evil_name, expected_db, evil_proj],
+            )
+
 
 class TestParuWrapperRepoSigning(unittest.TestCase):
     def setUp(self):
