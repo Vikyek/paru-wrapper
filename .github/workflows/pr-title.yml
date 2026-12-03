@@ -1,0 +1,48 @@
+name: PR Title Check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-pr-title:
+    name: Validate Conventional Commit Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check PR title format
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+
+          title="${PR_TITLE:-}"
+          pattern='^(feat|fix|chore|ci|docs|refactor|test|perf|build|style|revert)(\([a-zA-Z0-9._/-]+\))?!?: [[:graph:]][[:print:]]*$'
+
+          if [[ "$title" =~ $pattern ]]; then
+            printf 'PR title is valid: %s\n' "$title"
+            exit 0
+          fi
+
+          {
+            printf '::error::Pull request title does not follow Conventional Commits.\n'
+            printf 'ERROR: Pull request title does not follow Conventional Commits.\n'
+            printf '  Received: %s\n\n' "${title:-<empty>}"
+            printf 'Expected format:\n'
+            printf '  <type>[(<scope>)][!]: <description>\n\n'
+            printf 'Allowed types:\n'
+            printf '  feat, fix, chore, ci, docs, refactor, test, perf, build, style, revert\n\n'
+            printf 'Examples:\n'
+            printf '  feat: add plugin hook for cache cleanup\n'
+            printf '  fix(deps): strip ANSI escapes from parsed dependency names\n'
+            printf '  ci(workflows): add PR title validation check\n'
+            printf '  feat!: drop support for legacy config format\n'
+          } >&2
+          exit 1
