@@ -1,95 +1,90 @@
 # Accessibility
 
-<!--
-Include a brief statement describing why accessibility matters to your
-project, who should be able to use and contribute to it, and what this
-document covers, such as your accessibility commitments, contributor
-expectations, and issue-reporting process.
-
-Write for people who may read this after encountering a barrier. Use plain
-language and describe user experiences rather than relying on legal
-language, technical jargon, or standards codes.
--->
+`paru-wrapper` is a command-line wrapper around `paru` and `pacman` for Arch
+Linux. Because package management happens in terminals, virtual consoles, and
+remote SSH sessions, this project aims to keep all wrapper output, flags, and
+documentation usable with keyboard-only input, plain-text pipes, screen readers,
+and braille displays.
 
 ## Priorities
 
-<!--
-Describe the outcomes the project prioritizes and how it works toward them.
-If you name a WCAG level as an accessibility target, make clear that it is
-an aspirational goal rather than a verified conformance claim. Only claim
-conformance after an evaluation, and identify the evaluated scope, date,
-method, and evaluator. Also describe the areas you prioritize, such as
-keyboard, screen reader, content, or language support.
--->
+- **Plain-text output and `NO_COLOR` support**: Wrapper status and warning
+  messages on `stderr` honor the `NO_COLOR` environment variable and TTY
+  detection (`-t 2`), omitting ANSI escape sequences when color is disabled
+  or output is redirected.
+- **Keyboard-only operation**: All wrapper workflows operate strictly through
+  standard CLI flags and terminal prompts without mouse-only interfaces.
+- **Readable documentation**: Complete usage, flags, plugins, and environment
+  variables are available in plain text through `--wrapper-help`,
+  `man paru-wrapper`, and `README.md`.
+- **Stream and automation preservation**: Upstream `paru` and `pacman`
+  standard input, output, error streams, and `--noconfirm` flags (including
+  `paru-wrapper-gittinator`) are preserved without altering upstream
+  interactive accessibility.
+
+Because `paru-wrapper` is a terminal CLI tool rather than a web or graphical
+interface, no formal WCAG or third-party accessibility audit has been
+performed.
 
 ## Contributor expectations
 
-<!--
-Describe the accessibility guardrails that apply to contributions,
-including relevant testing, documentation, and continuous integration
-checks. Name specific tools only when the project uses them, and explain
-what evidence contributors should include with user-facing changes.
--->
+- Keep CLI messages, warnings, and plugin output clear as plain text without
+  relying solely on color or symbols to convey required actions or errors.
+- Guard any new ANSI escape sequences behind `NO_COLOR` and TTY checks.
+- Keep `--wrapper-help`, `man1/paru-wrapper.1`, and `README.md` synchronized
+  whenever flags, environment variables, or plugins change.
+- Verify changes with `bash scripts/agent-preflight-check.sh` and `make test`.
 
 ## Reporting accessibility issues
 
-<!--
-Provide a direct, accessible way to report a barrier or request help.
-Invite useful context such as the affected task, URL, observed behavior,
-browser, operating system, and assistive technology. Make screenshots or
-recordings optional and do not require disability disclosure.
--->
+To report an accessibility barrier or request help, open an issue on
+[GitHub Issues](https://github.com/Vikyek/paru-wrapper/issues) or send an
+email to [vika.jedr@gmail.com](mailto:vika.jedr@gmail.com).
 
-### Severity
+Sharing any of the following details helps reproduce the barrier (all fields
+are optional, screenshots are never required, and no disability disclosure is
+needed):
 
-<!--
-If your project uses severity levels, define them and give practical
-examples based on how strongly a barrier affects a user's ability to
-complete a task. Keep labels consistent with your issue template and
-resolution targets if those processes exist. Maintainers can assign or
-confirm severity during triage; reporters do not need to.
--->
+- The exact command run (for example, `paru -Syu` or
+  `paru-wrapper --gittinator`)
+- Observed terminal output or prompt behavior
+- Terminal emulator, Linux virtual console (TTY), or SSH setup
+- Active shell and assistive technology (such as a screen reader or braille
+  display)
 
-### How we respond
+### Response process
 
-<!--
-Explain what reporters can expect after submitting an accessibility issue,
-including acknowledgement, status updates, workarounds, expected timelines,
-and opportunities to verify a fix. Use commitments your project can
-consistently uphold.
--->
+The project maintainer ([Vikyek](https://github.com/Vikyek)) reviews
+accessibility reports alongside functional bugs, shares immediate workarounds
+such as `NO_COLOR=1` when available, prioritizes fixes that restore plain-text
+usability, and invites reporters to verify fixes once merged.
 
 ## Ownership and maintenance
 
-<!--
-Identify the team, role, or maintainer responsible for accessibility and
-describe their responsibilities to the project. Include the review cadence
-and how ownership transfers when responsibilities change.
--->
+Accessibility for `paru-wrapper` is maintained by solo developer
+[Vikyek](https://github.com/Vikyek) and reviewed whenever CLI output, flags,
+plugin hooks, or documentation change.
 
 ## Supported environments
 
-<!--
-List the platforms, devices, browsers, input methods, and assistive
-technologies the project supports or has tested. Include versions where
-useful, note partial support, and avoid implying support for combinations
-that have not been evaluated.
--->
+`paru-wrapper` targets Arch Linux and Arch-based distributions across `bash`,
+`zsh`, and `fish` shells, standard terminal emulators, Linux virtual consoles
+(TTY), and SSH sessions. Standard terminal text streams are compatible with
+terminal screen readers and braille displays, though specific assistive
+software combinations have not been individually audited.
 
 ## Known limitations
 
-<!--
-Describe known barriers in terms of the affected user experience, such as
-"videos do not have captions," rather than standards codes. Include
-available workarounds or equivalent access and link to tracked issues. If
-no limitations are currently documented, describe what has been tested
-instead of claiming that no barriers exist.
--->
+- Interactive package menus, PKGBUILD diffs, build logs, and elevation prompts
+  are passed directly from upstream `paru`, `pacman`, `makepkg`, and `sudo`, so
+  formatting during those phases depends on upstream tools.
+- Optional bundled plugins (`default-plugins/*.sh`) invoke external utilities
+  such as `snapper`, `anneal`, and `rebuild-check`, whose output format is
+  controlled upstream.
 
 ## Feedback and improvements
 
-<!--
-Explain how users and contributors can suggest improvements to this
-statement or the project's accessibility practices. Direct active
-accessibility barriers to the reporting process above.
--->
+Suggestions to improve this statement or the accessibility of `paru-wrapper`
+are welcome via [GitHub Issues](https://github.com/Vikyek/paru-wrapper/issues)
+or pull requests. For active accessibility barriers, please use the reporting
+process above.
