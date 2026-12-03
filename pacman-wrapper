@@ -63,16 +63,118 @@ if [ -n "${CACHE_DIR:-}" ] && [ -f "$CACHE_DIR/paru_total_packages" ] && [ -f "$
                 c_gray='\e[1;30m'
                 c_reset='\e[0m'
 
-                # Use carriage return and clear to end of line to overwrite previous progress
                 echo -ne "\r\033[K${c_prefix}[paru-wrapper]${c_reset} Progress: ${c_green}${completed}${c_reset} / ${total} (${c_green}${percent}%${c_reset}) [${c_green}${bar_full:0:filled}${c_gray}${bar_empty:0:bar_len-filled}${c_reset}]" >&2
 
-                # Print final newline when complete
                 if [ "$completed" -eq "$total" ]; then
                     echo "" >&2
                 fi
             else
                 echo "[paru-wrapper] Progress: $completed / $total packages completed ($percent%) $bar" >&2
             fi
+        fi
+    fi
+fi
+
+_fnm_extract_version() {
+    local raw="$1"
+    if [[ "$raw" =~ ([0-9]+(\.[0-9]+)+) ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    elif [[ "$raw" =~ ([0-9]+) ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+    return 1
+}
+
+_fnm_cmd_version() {
+    local cmd="$1"
+    local flag="$2"
+    local out=""
+    if [ -n "${SUDO_USER:-}" ]; then
+        if out="$(sudo -u "$SUDO_USER" -H bash -lc 'command -v "$1" >/dev/null 2>&1 && "$1" "$2" 2>/dev/null' _ "$cmd" "$flag" 2>/dev/null)" && _fnm_extract_version "$out"; then
+            return 0
+        fi
+        if [ -n "${USER_HOME:-}" ]; then
+            for candidate in \
+                "$USER_HOME/.local/share/fnm/$cmd" \
+                "$USER_HOME/.local/share/fnm/aliases/default/bin/$cmd" \
+                "$USER_HOME/.local/share/pnpm/$cmd" \
+                "$USER_HOME/.local/bin/$cmd" \
+                "$USER_HOME/.cargo/bin/$cmd" \
+                "$USER_HOME/.fnm/$cmd"; do
+                if [ -x "$candidate" ] && out="$(sudo -u "$SUDO_USER" -H bash -c 'PATH="$(dirname "$1"):$PATH" exec "$1" "$2"' _ "$candidate" "$flag" 2>/dev/null)" && _fnm_extract_version "$out"; then
+                    return 0
+                fi
+            done
+        fi
+        return 1
+    fi
+    if command -v "$cmd" >/dev/null 2>&1 && out="$("$cmd" "$flag" 2>/dev/null)"; then
+        _fnm_extract_version "$out"
+        return $?
+    fi
+    return 1
+}
+
+_fnm_read_ancestor_setting() {
+    local pid="$$"
+    local depth=0
+    local state_dir=""
+    if [ -n "${USER_HOME:-}" ]; then
+        state_dir="$USER_HOME/.cache/paru-wrapper"
+    elif [ -n "${HOME:-}" ]; then
+        state_dir="$HOME/.cache/paru-wrapper"
+    fi
+    [ -n "$state_dir" ] || return 1
+    while [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ "$depth" -lt 16 ]; do
+        if [ -f "$state_dir/fnm_integration.$pid" ]; then
+            cat "$state_dir/fnm_integration.$pid" 2>/dev/null || true
+            return 0
+        fi
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+        depth=$((depth + 1))
+    done
+    return 1
+}
+
+# fnm integration: Node.js is provided by fnm in the invoking user's environment,
+# so pacman should not resolve or replace system Node.js packages. This virtual
+# dependency information applies only to this pacman invocation and does not
+# install or remove real packages.
+fnm_integration_setting="${PARU_WRAPPER_FNM_INTEGRATION:-}"
+if [ -z "${PARU_WRAPPER_FNM_INTEGRATION+x}" ]; then
+    fnm_integration_setting=$(_fnm_read_ancestor_setting || true)
+fi
+if case "${fnm_integration_setting:-true}" in true|1|yes|on|TRUE|YES|ON) true;; *) false;; esac; then
+    fnm_needs_assume=false
+    for arg in "$@"; do
+        case "$arg" in
+            --) break ;;
+            --sync|--upgrade) fnm_needs_assume=true; break ;;
+            --*) ;;
+            -*[SU]*) fnm_needs_assume=true; break ;;
+        esac
+    done
+    if [[ "$fnm_needs_assume" == true ]]; then
+        fnm_assume_args=()
+        if fnm_ver="$(_fnm_cmd_version fnm --version)"; then
+            fnm_assume_args+=(--assume-installed="fnm=${fnm_ver}")
+        fi
+        if node_ver="$(_fnm_cmd_version node -v)"; then
+            fnm_assume_args+=(--assume-installed="nodejs=${node_ver}")
+            case "$node_ver" in
+                22.*) fnm_assume_args+=(--assume-installed="nodejs-lts-jod=${node_ver}") ;;
+            esac
+        fi
+        if npm_ver="$(_fnm_cmd_version npm --version)"; then
+            fnm_assume_args+=(--assume-installed="npm=${npm_ver}")
+        fi
+        if pnpm_ver="$(_fnm_cmd_version pnpm --version)"; then
+            fnm_assume_args+=(--assume-installed="pnpm=${pnpm_ver}")
+        fi
+        if [[ ${#fnm_assume_args[@]} -gt 0 ]]; then
+            exec /usr/bin/pacman "${fnm_assume_args[@]}" "$@"
         fi
     fi
 fi

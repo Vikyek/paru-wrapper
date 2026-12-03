@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run makepkg with the Node.js version declared by .nvmrc or .node-version.
+# If no version file is present, preserve the normal makepkg behavior.
+set -euo pipefail
+
+if [[ -z "${PACMAN:-}" ]] && command -v pacman-wrapper >/dev/null 2>&1; then
+    export PACMAN=pacman-wrapper
+fi
+
+version_file=""
+for candidate in .node-version .nvmrc; do
+    if [[ -f "$candidate" ]]; then
+        version_file="$candidate"
+        break
+    fi
+done
+
+if [[ -z "$version_file" ]]; then
+    exec makepkg "$@"
+fi
+
+node_version=""
+while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%%#*}"
+    line="${line//[$'\t\r\n ']}"
+    if [[ -n "$line" ]]; then
+        node_version="$line"
+        break
+    fi
+done < "$version_file"
+
+if [[ -z "$node_version" ]]; then
+    printf '[fnm-makepkg] Error: %s does not contain a Node.js version.\n' "$version_file" >&2
+    exit 2
+fi
+
+fnm_bin="${FNM:-fnm}"
+if ! command -v "$fnm_bin" >/dev/null 2>&1; then
+    printf '[fnm-makepkg] Error: fnm is required by %s but was not found in PATH.\n' "$version_file" >&2
+    exit 127
+fi
+
+exec "$fnm_bin" exec --using="$node_version" --install-if-missing -- makepkg "$@"

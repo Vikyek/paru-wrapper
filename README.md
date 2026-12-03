@@ -136,7 +136,8 @@ paru-wrapper/
 ├── man1/                    # Manual page documentation (man 1 paru-wrapper)
 │   └── paru-wrapper.1
 ├── scripts/                 # Maintenance & CI pre-flight verification scripts
-│   └── agent-preflight-check.sh
+│   ├── agent-preflight-check.sh
+│   └── fnm-makepkg          # Optional fnm-aware makepkg wrapper (see docs/fnm-integration.md)
 ├── install.sh               # Standalone shell installer
 ├── Makefile                 # GNU Make build & installation targets
 ├── PKGBUILD                 # Arch Linux package build recipe
@@ -187,6 +188,7 @@ paru-wrapper/
 | `PARU_WRAPPER_NET_CHECK_URL` | `https://archlinux.org` | HTTPS endpoint probed when verifying connectivity recovery. |
 | `PARU_WRAPPER_BUILD_USER` | *(auto-detected)* | Non-root build user to drop privileges to when invoked as root. |
 | `PARU_WRAPPER_SRCDEST` | *(from `makepkg.conf`)* | Override `SRCDEST` path used to verify and recover stale `makepkg` git source clones. |
+| `PARU_WRAPPER_FNM_INTEGRATION` | `true` | Virtual fnm `--assume-installed`. |
 | `FORCE_REBUILD` | `0` | When set to `1`, forces recompilation of target packages from source. |
 
 ---
