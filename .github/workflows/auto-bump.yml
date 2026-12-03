@@ -29,11 +29,14 @@ concurrency:
 jobs:
   auto-bump:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/main' &&
       (
-        !startsWith(github.event.head_commit.message, 'chore(release):') &&
-        !contains(github.event.head_commit.message, '[skip ci]') &&
-        !contains(github.event.head_commit.message, '[skip bump]')
+        github.event_name == 'workflow_dispatch' ||
+        (
+          !startsWith(github.event.head_commit.message, 'chore(release):') &&
+          !contains(github.event.head_commit.message, '[skip ci]') &&
+          !contains(github.event.head_commit.message, '[skip bump]')
+        )
       )
     runs-on: ubuntu-latest
     permissions:
@@ -70,16 +73,91 @@ jobs:
         run: |
           set -euo pipefail
 
-          OLD_VER=$(grep -Po '^[[:space:]]*pkgver=\K[^\s#]+' PKGBUILD | head -n 1 | tr -d '\042\047')
-          if [ -z "$OLD_VER" ]; then
-            echo "ERROR: Failed to read current pkgver from PKGBUILD." >&2
-            exit 1
-          fi
+          read_pkgver() {
+            local ver
+            ver=$(grep -Po '^[[:space:]]*pkgver=\K[^\s#]+' PKGBUILD | head -n 1 | tr -d '\042\047')
+            if [ -z "$ver" ]; then
+              echo "ERROR: Failed to read pkgver from PKGBUILD." >&2
+              exit 1
+            fi
+            printf '%s' "$ver"
+          }
 
-          # Avoid double-bumping when PKGBUILD already holds an untagged version waiting for auto-tag
+          semver_gt() {
+            python3 - "$1" "$2" <<'PY'
+          import re
+          import sys
+
+          def parse(v):
+              m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", v.lstrip("v"))
+              if not m:
+                  return None
+              return tuple(int(x) for x in m.groups())
+
+          a, b = parse(sys.argv[1]), parse(sys.argv[2])
+          sys.exit(0 if (a is not None and b is not None and a > b) else 1)
+          PY
+          }
+
+          configure_git_author() {
+            if [ -n "${GPG_NAME:-}" ] && [ -n "${GPG_EMAIL:-}" ]; then
+              git config user.name "${GPG_NAME}"
+              git config user.email "${GPG_EMAIL}"
+            else
+              git config user.name "github-actions[bot]"
+              git config user.email "github-actions[bot]@users.noreply.github.com"
+            fi
+          }
+
+          create_release_commit() {
+            local tag="$1"
+            git add -u
+            if [ -n "${GPG_KEYID:-}" ]; then
+              git commit -S -m "chore(release): bump version to ${tag} [skip bump]"
+              git verify-commit HEAD
+            else
+              git commit -m "chore(release): bump version to ${tag} [skip bump]"
+            fi
+          }
+
+          dispatch_pr_checks() {
+            local branch="$1"
+            local head_sha="$2"
+            local existing_paths wf
+
+            sleep 2
+            existing_paths=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${head_sha}&per_page=50" \
+              --jq '[.workflow_runs[].path] | unique | .[]' 2>/dev/null || true)
+
+            for wf in secret-scanner.yml codeql.yml test.yml; do
+              if [ -f ".github/workflows/${wf}" ] && ! printf '%s\n' "$existing_paths" | grep -Fxq ".github/workflows/${wf}"; then
+                gh workflow run "${wf}" --ref "${branch}"
+              fi
+            done
+
+            if [ -f ".github/workflows/codacy.yml" ] && ! printf '%s\n' "$existing_paths" | grep -Fxq ".github/workflows/codacy.yml"; then
+              gh workflow run codacy.yml --ref "${branch}" || echo "Warning: Failed to dispatch optional codacy.yml"
+            fi
+          }
+
+          # Refresh tags so LAST_TAG reflects any concurrent auto-tag push.
+          git fetch --tags --force origin --quiet || true
+
+          OLD_VER=$(read_pkgver)
+
+          # Avoid double-bumping when PKGBUILD already holds a newer untagged version waiting for auto-tag
           if [ "$BUMP_TYPE" = "auto" ]; then
             LAST_TAG=$(git describe --tags --abbrev=0 --match 'v*' HEAD 2>/dev/null || true)
-            if [ -n "$LAST_TAG" ] && [ "v${OLD_VER}" != "$LAST_TAG" ]; then
+            if [ -n "$LAST_TAG" ] && semver_gt "$OLD_VER" "${LAST_TAG#v}"; then
+              if ! git ls-remote --exit-code --tags origin "refs/tags/v${OLD_VER}" >/dev/null 2>&1; then
+                for _ in 1 2 3 4; do
+                  sleep 5
+                  if git ls-remote --exit-code --tags origin "refs/tags/v${OLD_VER}" >/dev/null 2>&1; then
+                    git fetch --tags --force origin --quiet || true
+                    break
+                  fi
+                done
+              fi
               if ! git ls-remote --exit-code --tags origin "refs/tags/v${OLD_VER}" >/dev/null 2>&1; then
                 echo "Skipping auto-bump: PKGBUILD version ${OLD_VER} is already ahead of ${LAST_TAG} and awaiting tagging."
                 exit 0
@@ -87,6 +165,7 @@ jobs:
             fi
           fi
 
+          BASE_SHA=$(git rev-parse HEAD)
           bash scripts/bump-version.sh "$BUMP_TYPE"
 
           if git diff --quiet; then
@@ -94,12 +173,7 @@ jobs:
             exit 0
           fi
 
-          NEW_VER=$(grep -Po '^[[:space:]]*pkgver=\K[^\s#]+' PKGBUILD | head -n 1 | tr -d '\042\047')
-          if [ -z "$NEW_VER" ]; then
-            echo "ERROR: Failed to read bumped pkgver from PKGBUILD." >&2
-            exit 1
-          fi
-
+          NEW_VER=$(read_pkgver)
           TAG="v${NEW_VER}"
           echo "Bumped version to ${NEW_VER} (tag: ${TAG})"
 
@@ -108,20 +182,9 @@ jobs:
             exit 0
           fi
 
-          if [ -n "${GPG_NAME:-}" ] && [ -n "${GPG_EMAIL:-}" ]; then
-            git config user.name "${GPG_NAME}"
-            git config user.email "${GPG_EMAIL}"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-          fi
-
-          git add -u
-          if [ -n "${GPG_KEYID:-}" ]; then
-            git commit -S -m "chore(release): bump version to ${TAG} [skip bump]"
-          else
-            git commit -m "chore(release): bump version to ${TAG} [skip bump]"
-          fi
+          configure_git_author
+          create_release_commit "$TAG"
+          COMMIT_SHA=$(git rev-parse HEAD)
 
           push_err=$(mktemp)
           trap 'rm -f "$push_err"' EXIT
@@ -130,8 +193,15 @@ jobs:
           if git push origin HEAD:main 2>"$push_err"; then
             DIRECT_PUSHED=true
           else
-            echo "Direct push to main was declined by repository rules; falling back to release PR."
-            sed 's/^/  /' "$push_err"
+            git fetch origin main --quiet || true
+            if [ "$(git rev-parse origin/main 2>/dev/null || true)" = "$COMMIT_SHA" ] || \
+               git merge-base --is-ancestor "$COMMIT_SHA" origin/main 2>/dev/null; then
+              echo "Commit ${COMMIT_SHA} is already present on origin/main despite push error; continuing release."
+              DIRECT_PUSHED=true
+            else
+              echo "Direct push to main was declined by repository rules; falling back to release PR."
+              sed 's/^/  /' "$push_err"
+            fi
           fi
 
           if [ "$DIRECT_PUSHED" = true ]; then
@@ -154,10 +224,42 @@ jobs:
               echo "Tag pushed with GH_PAT; tag push event will trigger aur-release.yml automatically."
             fi
           else
-            EXISTING_PR=$(gh pr list --state open --base main --json number,url,title \
-              --jq ".[] | select(.title | startswith(\"chore(release): bump version to ${TAG}\")) | .url" | head -n 1 || true)
-            if [ -n "$EXISTING_PR" ]; then
-              echo "Open release bump PR for ${TAG} already exists: ${EXISTING_PR}"
+            if [ -z "${GPG_KEYID:-}" ]; then
+              echo "ERROR: secrets.GPG_PRIVATE_KEY is required to create a signed release PR when main rejects direct pushes." >&2
+              exit 1
+            fi
+
+            # Recompute bump on latest origin/main if main advanced after checkout so PR carries only the version bump.
+            git fetch --tags --force origin --quiet || true
+            LATEST_MAIN_SHA=$(git rev-parse origin/main)
+            if [ "$LATEST_MAIN_SHA" != "$BASE_SHA" ]; then
+              echo "origin/main advanced (${BASE_SHA} -> ${LATEST_MAIN_SHA}); recomputing bump on latest origin/main..."
+              git reset --hard "$LATEST_MAIN_SHA"
+              OLD_VER=$(read_pkgver)
+              bash scripts/bump-version.sh "$BUMP_TYPE"
+              if git diff --quiet; then
+                echo "No version changes needed on latest origin/main; skipping PR."
+                exit 0
+              fi
+              NEW_VER=$(read_pkgver)
+              TAG="v${NEW_VER}"
+              if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+                echo "Tag ${TAG} already exists on origin. Skipping PR."
+                exit 0
+              fi
+              create_release_commit "$TAG"
+            fi
+
+            PR_LIST_JSON=$(gh pr list --state open --base main --json number,url,title,headRefName,headRefOid)
+            EXISTING_PR_ROW=$(printf '%s\n' "$PR_LIST_JSON" | jq -r --arg tag "$TAG" \
+              '.[] | select(.title == "chore(release): bump version to \($tag) [skip bump]" or .title == "chore(release): bump version to \($tag)") | "\(.url)\t\(.headRefName)\t\(.headRefOid)"' | head -n 1 || true)
+            if [ -n "$EXISTING_PR_ROW" ]; then
+              IFS=$'\t' read -r EXISTING_PR_URL EXISTING_PR_BRANCH EXISTING_PR_SHA <<< "$EXISTING_PR_ROW"
+              echo "Open release bump PR for ${TAG} already exists: ${EXISTING_PR_URL}"
+              if [ -z "${GH_PAT:-}" ]; then
+                echo "Verifying required checks are dispatched for existing PR branch ${EXISTING_PR_BRANCH}..."
+                dispatch_pr_checks "$EXISTING_PR_BRANCH" "$EXISTING_PR_SHA"
+              fi
               exit 0
             fi
 
@@ -178,8 +280,8 @@ jobs:
               --body "$PR_BODY")
             echo "Created release bump PR: ${PR_URL}"
 
-            OLD_PRS=$(gh pr list --state open --base main --json number,title \
-              --jq ".[] | select((.title | startswith(\"chore(release): bump version to v\")) and ((.title | startswith(\"chore(release): bump version to ${TAG}\")) | not)) | .number" || true)
+            OLD_PRS=$(printf '%s\n' "$PR_LIST_JSON" | jq -r --arg tag "$TAG" \
+              '.[] | select((.title | test("^chore\\(release\\): bump version to v[0-9]+\\.[0-9]+\\.[0-9]+( \\[skip bump\\])?$")) and (.title != "chore(release): bump version to \($tag) [skip bump]") and (.title != "chore(release): bump version to \($tag)")) | .number' || true)
             for old_pr in $OLD_PRS; do
               gh pr close "$old_pr" --comment "Superseded by ${PR_URL} (${TAG})." || true
             done
@@ -187,11 +289,6 @@ jobs:
             # PRs created with GITHUB_TOKEN do not automatically trigger pull_request workflows.
             if [ -z "${GH_PAT:-}" ]; then
               echo "GH_PAT not provided; dispatching CI workflows on ${BRANCH}..."
-              sleep 2
-              for wf in test.yml secret-scanner.yml codeql.yml aur-release.yml codacy.yml; do
-                if [ -f ".github/workflows/${wf}" ]; then
-                  gh workflow run "${wf}" --ref "${BRANCH}" || echo "Warning: Failed to dispatch ${wf}"
-                fi
-              done
+              dispatch_pr_checks "${BRANCH}" "$(git rev-parse HEAD)"
             fi
           fi
