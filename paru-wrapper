@@ -76,7 +76,7 @@ fi
 
 # Intercept wrapper-specific version query
 if [[ "${1:-}" == "--wrapper-version" ]]; then
-    echo "paru-wrapper 1.2.4"
+    echo "paru-wrapper 1.3.0"
     exit 0
 fi
 
