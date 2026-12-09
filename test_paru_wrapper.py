@@ -783,7 +783,7 @@ class TestParuWrapperRepoSigning(unittest.TestCase):
 
     def test_rebuild_passes_signing_flags_to_repo_remove_and_cleans_sig(self):
         """--rebuild passes -s -k <key> to repo-remove and purges stale .sig files."""
-        db_path = os.path.join(self.repo_dir, "MKVPKG.db.tar.gz")
+        db_path = os.path.join(self.repo_dir, "LOCALREPO.db.tar.gz")
         with open(db_path, "wb") as f:
             f.write(b"")
         stale_pkg = os.path.join(self.repo_dir, "demo-1.0-1-any.pkg.tar.zst")
@@ -800,7 +800,7 @@ class TestParuWrapperRepoSigning(unittest.TestCase):
         os.makedirs(conf_dir, exist_ok=True)
         with open(os.path.join(conf_dir, "paru-wrapper.conf"), "w", encoding="utf-8") as f:
             f.write(
-                f'PARU_WRAPPER_REPO="MKVPKG"\n'
+                f'PARU_WRAPPER_REPO="LOCALREPO"\n'
                 f'PARU_WRAPPER_REPO_DB="{db_path}"\n'
                 f'PARU_WRAPPER_PROJECTS_DIR="{self.tmpdir.name}/projects"\n'
             )
@@ -3068,5 +3068,69 @@ exit 0
         self.assertFalse(os.path.exists(makepkg_trace))
 
 
+
+    def test_missing_build_dependency_recovery_triggers_and_succeeds(self):
+        """run_makepkg_with_recovery detects missing build dependency, installs it, and retries successfully."""
+        build_dir = os.path.join(self.tmpdir.name, "build-dep-dir")
+        os.makedirs(build_dir, exist_ok=True)
+        calls_file = os.path.join(self.tmpdir.name, "builddep_calls")
+        install_trace = os.path.join(self.tmpdir.name, "install_trace")
+
+        self._write_exec(
+            "makepkg",
+            f"""#!/usr/bin/env bash
+count=0
+[[ -f "{calls_file}" ]] && count=$(cat "{calls_file}")
+count=$((count + 1))
+echo "$count" > "{calls_file}"
+if [[ $count -eq 1 ]]; then
+    echo "Package 'miniupnpc' not found" >&2
+    exit 13
+fi
+echo "==> Finished making package"
+exit 0
+""",
+        )
+        self._write_exec(
+            "pacman",
+            f"""#!/usr/bin/env bash
+if [[ "$*" == *"-Si miniupnpc"* ]]; then
+    echo "Repository : extra"
+    echo "Name : miniupnpc"
+    exit 0
+fi
+if [[ "$*" == *"-Q miniupnpc"* ]]; then
+    count=0
+    [[ -f "{calls_file}" ]] && count=$(cat "{calls_file}")
+    if [[ $count -lt 2 ]]; then
+        exit 1
+    fi
+    exit 0
+fi
+if [[ "$*" == *"-S"* && "$*" == *"miniupnpc"* ]]; then
+    echo "installed miniupnpc" >> "{install_trace}"
+    exit 0
+fi
+exit 0
+""",
+        )
+        self._write_exec("sudo", "#!/usr/bin/env bash\nexec \"$@\"\n")
+
+        env = self._base_env()
+        env["PARU_WRAPPER_NET_CHECK_CMD"] = "true"
+        res = subprocess.run(
+            [
+                "bash",
+                "-c",
+                f"source \"{PARU_WRAPPER_PATH}\"; run_makepkg_with_recovery \"{build_dir}\" -Csfi --noconfirm",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("Detected missing build dependency", res.stderr)
+        with open(calls_file, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "2")
 if __name__ == "__main__":
     unittest.main()

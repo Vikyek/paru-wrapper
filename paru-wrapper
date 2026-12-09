@@ -1492,6 +1492,30 @@ _extract_not_a_clone_path() {
 }
 
 # Verify that a reported "not a clone of" path is a git repo dir strictly inside SRCDEST (or build_dir when SRCDEST is unset).
+
+# Extract missing build dependency from pkg-config, CMake, or Meson error output.
+_extract_missing_build_dep() {
+    local log_file="$1"
+    [[ -f "$log_file" ]] || return 1
+    local line clean_line dep="" sq="'"
+    while IFS= read -r line; do
+        dep=""
+        clean_line=$(printf '%s' "$line" | sed -E $'s/\x1B(\\[[0-9;?]*[[:alpha:]]|\\([AB012])//g' | tr -d '\r')
+        if [[ "$clean_line" =~ Package[[:space:]]+$sq([^$sq]+)$sq[[:space:]]+not[[:space:]]+found ]]; then
+            dep="${BASH_REMATCH[1]}"
+        elif [[ "$clean_line" =~ Could[[:space:]]+(NOT|not)[[:space:]]+find[[:space:]]+([A-Za-z0-9_\-]+) ]]; then
+            dep="${BASH_REMATCH[2]}"
+        elif [[ "$clean_line" =~ Dependency[[:space:]]+\"([^\"]+)\"[[:space:]]+not[[:space:]]+found ]] || [[ "$clean_line" =~ Dependency[[:space:]]+$sq([^$sq]+)$sq[[:space:]]+not[[:space:]]+found ]]; then
+            dep="${BASH_REMATCH[1]}"
+        fi
+        if [[ -n "$dep" ]]; then
+            printf '%s\n' "$dep"
+            return 0
+        fi
+    done < "$log_file"
+    return 1
+}
+
 _is_safe_stale_srcdest_clone() {
     local stale_dir="$1"
     local build_dir="${2:-}"
@@ -1563,7 +1587,7 @@ run_makepkg_with_recovery() {
     local makepkg_log
     makepkg_log=$(mktemp)
 
-    local srcdest_retried=0 cleanbuild_retried=0 pgp_retried=0 rc=0
+    local srcdest_retried=0 cleanbuild_retried=0 pgp_retried=0 builddep_retried=0 rc=0
     while true; do
         rc=0
         run_with_network_resume _run_makepkg_with_tee "$makepkg_log" "$build_dir" "${makepkg_args[@]}" || rc=$?
@@ -1617,6 +1641,32 @@ run_makepkg_with_recovery() {
                 makepkg_args=(-C "${makepkg_args[@]}")
                 cleanbuild_retried=1
                 continue
+            fi
+        fi
+
+
+        local missing_builddep=""
+        if (( builddep_retried < 2 )) && missing_builddep=$(_extract_missing_build_dep "$makepkg_log"); then
+            local target_dep="$missing_builddep"
+            if ! pacman -Q "$target_dep" >/dev/null 2>&1; then
+                if ! pacman -Si "$target_dep" >/dev/null 2>&1 && ! pacman -Q "$target_dep" >/dev/null 2>&1; then
+                    local lower_dep
+                    lower_dep=$(echo "$target_dep" | tr '[:upper:]' '[:lower:]')
+                    if pacman -Si "$lower_dep" >/dev/null 2>&1 || pacman -Q "$lower_dep" >/dev/null 2>&1; then
+                        target_dep="$lower_dep"
+                    fi
+                fi
+
+                if ! pacman -Q "$target_dep" >/dev/null 2>&1; then
+                    msg_warn "Detected missing build dependency '$target_dep' (from '$missing_builddep'). Installing and retrying makepkg..."
+                    if _is_official_noncustom_pkg "$target_dep"; then
+                        _run_pipe_yes sudo pacman -S --needed --noconfirm "$target_dep" || true
+                    else
+                        _run_pipe_yes _run_build_cmd "${PARU_BIN:-/usr/bin/paru}" --skipreview -S --needed --noconfirm "$target_dep" || true
+                    fi
+                    builddep_retried=$((builddep_retried + 1))
+                    continue
+                fi
             fi
         fi
 
