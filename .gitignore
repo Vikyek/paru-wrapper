@@ -6,3 +6,8 @@ paru-wrapper-*.tar.gz
 venv/
 __pycache__/
 *.pyc
+
+.projectmem/events.jsonl
+.projectmem/watch.pid
+.projectmem/watch.log
+.projectmem/structure.json
