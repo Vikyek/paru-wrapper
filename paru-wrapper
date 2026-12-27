@@ -2007,10 +2007,72 @@ for arg in "$@"; do
 done
 set -- "${POSITIONAL_ARGS[@]}"
 
-# Safely clean up any stale disabled hooks from a dead previous transaction
-_cleanup_stale_hooks
-
 _PARU_VALUE_FLAGS='--aururl|--aurrpcurl|--editor|--makepkg|--pacman|--pacman-conf|--git|--gpg|--sudo|--pkgctl|--fm|--bat|--makepkgconf|--editorflags|--mflags|--gitflags|--gpgflags|--sudoflags|--batflags|--fmflags|--chrootflags|--chrootpkgs|--rootchrootpkgs|--completioninterval|--minimumreleaseage|--minimumreleaseageexclude|--sortby|--searchby|--limit|--develsuffixes|--builddir|--clonedir|--develfile|--dbpath|--root|--ask|--cachedir|--arch|--color|--config|--gpgdir|--hookdir|--logfile|--sysroot|--ignore|--ignoregroup|--ignoredevel|--assume-installed|--print-format|--overwrite|--mode'
+
+_has_color_flag() {
+    local arg
+    for arg in "$@"; do
+        if [[ "$arg" == "--" ]]; then
+            break
+        fi
+        if [[ "$arg" == "--color" || "$arg" == --color=* ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+_with_default_color_args() {
+    local -n _out_args="$1"
+    shift
+    _out_args=()
+    if [[ -n "${NO_COLOR:-}" ]] || _has_color_flag "$@"; then
+        _out_args=("$@")
+        return 0
+    fi
+    local inserted=false arg
+    for arg in "$@"; do
+        if [[ "$inserted" == false && "$arg" == "--" ]]; then
+            _out_args+=("--color=always")
+            inserted=true
+        fi
+        _out_args+=("$arg")
+    done
+    if [[ "$inserted" == false ]]; then
+        _out_args+=("--color=always")
+    fi
+}
+
+_is_readonly_query_args() {
+    local has_ro_op=false arg expect_val=false
+    for arg in "$@"; do
+        if [[ "$expect_val" == true ]]; then
+            expect_val=false
+            continue
+        fi
+        if [[ "$arg" == "--" ]]; then
+            break
+        fi
+        if [[ "$arg" == --*=* ]]; then
+            continue
+        fi
+        if [[ "$arg" =~ ^($_PARU_VALUE_FLAGS)$ ]] || [[ "$arg" =~ ^-[a-zA-Z]*[br]$ ]]; then
+            expect_val=true
+            continue
+        fi
+        case "$arg" in
+            --query|--deptest|--version|--help)
+                has_ro_op=true
+                ;;
+            -*)
+                if [[ "$arg" =~ ^-[a-zA-Z]*[QTVh] ]]; then
+                    has_ro_op=true
+                fi
+                ;;
+        esac
+    done
+    [[ "$has_ro_op" == true ]]
+}
 
 # Split CLI arguments into flag args (preserving attached values) and positional targets
 split_paru_args() {
@@ -2081,6 +2143,19 @@ if [ "$is_transaction" = false ] && [ $# -gt 0 ]; then
     fi
 fi
 
+if [ "$is_transaction" = false ] && [ "$is_search_install" = false ] && _is_readonly_query_args "$@"; then
+    _readonly_paru_args=()
+    _with_default_color_args _readonly_paru_args "$@"
+    if [ "$DRY_RUN" = true ]; then
+        msg_info "DRY RUN: would run: /usr/bin/paru ${_readonly_paru_args[*]}"
+        exit 0
+    fi
+    exec "${PARU_BIN:-/usr/bin/paru}" "${_readonly_paru_args[@]}"
+fi
+
+# Safely clean up any stale disabled hooks from a dead previous transaction
+_cleanup_stale_hooks
+
 if [ "$is_search_install" = true ]; then
     if [ "$DRY_RUN" = true ]; then
         msg_info "DRY RUN: would run interactive search selection and, if packages are selected, pre-transaction hooks and /usr/bin/paru --pacman /usr/bin/pacman-wrapper $*"
@@ -2091,7 +2166,9 @@ if [ "$is_search_install" = true ]; then
     trap 'rm -f "${select_file:-}"' EXIT INT TERM
     purge_broken_clones
     exit_code=0
-    PARU_SEARCH_SELECT_FILE="$select_file" run_paru_with_clone_repair "$@" || exit_code=$?
+    _search_paru_args=()
+    _with_default_color_args _search_paru_args "$@"
+    PARU_SEARCH_SELECT_FILE="$select_file" run_paru_with_clone_repair "${_search_paru_args[@]}" || exit_code=$?
 
     if [ "$exit_code" -ne 0 ] || [ ! -s "$select_file" ]; then
         rm -f "$select_file"
@@ -2696,30 +2773,32 @@ purge_broken_clones
 if [ -n "${PARU_WRAPPER_REPO_DB:-}" ] && [ "$DRY_RUN" != true ]; then
     ensure_repo_lock_clear "$PARU_WRAPPER_REPO_DB" || true
 fi
+_final_paru_args=()
+_with_default_color_args _final_paru_args "$@"
 if [ "$is_transaction" = true ]; then
     if [ "$is_upgrade_op" != true ] && { [ "${FORCE_REBUILD:-0}" = "1" ] || [[ " $* " =~ " --rebuild " ]]; }; then
         if [ "$DRY_RUN" = true ]; then
-            msg_info "DRY RUN: would run: /usr/bin/paru --rebuild --pacman /usr/bin/pacman-wrapper $*"
+            msg_info "DRY RUN: would run: /usr/bin/paru --rebuild --pacman /usr/bin/pacman-wrapper ${_final_paru_args[*]}"
             exit_code=0
         else
-            run_paru_with_clone_repair --rebuild --pacman /usr/bin/pacman-wrapper "$@"
+            run_paru_with_clone_repair --rebuild --pacman /usr/bin/pacman-wrapper "${_final_paru_args[@]}"
             exit_code=$?
         fi
     else
         if [ "$DRY_RUN" = true ]; then
-            msg_info "DRY RUN: would run: /usr/bin/paru --pacman /usr/bin/pacman-wrapper $*"
+            msg_info "DRY RUN: would run: /usr/bin/paru --pacman /usr/bin/pacman-wrapper ${_final_paru_args[*]}"
             exit_code=0
         else
-            run_paru_with_clone_repair --pacman /usr/bin/pacman-wrapper "$@"
+            run_paru_with_clone_repair --pacman /usr/bin/pacman-wrapper "${_final_paru_args[@]}"
             exit_code=$?
         fi
     fi
 else
     if [ "$DRY_RUN" = true ]; then
-        msg_info "DRY RUN: would run: /usr/bin/paru $*"
+        msg_info "DRY RUN: would run: /usr/bin/paru ${_final_paru_args[*]}"
         exit_code=0
     else
-        run_paru_with_clone_repair "$@"
+        run_paru_with_clone_repair "${_final_paru_args[@]}"
         exit_code=$?
     fi
 fi
