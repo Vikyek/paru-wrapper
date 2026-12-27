@@ -65,6 +65,23 @@ class TestBumpVersion(unittest.TestCase):
         with open(os.path.join(self.repo, rel), "r", encoding="utf-8") as f:
             return f.read()
 
+    def _current_version(self):
+        for line in self._read("PKGBUILD").splitlines():
+            if line.startswith("pkgver="):
+                return line.split("=", 1)[1].strip()
+        raise AssertionError("pkgver not found in PKGBUILD")
+
+    @staticmethod
+    def _bumped(ver, kind):
+        major, minor, patch = (int(x) for x in ver.split("."))
+        if kind == "patch":
+            return f"{major}.{minor}.{patch + 1}"
+        if kind == "minor":
+            return f"{major}.{minor + 1}.0"
+        if kind == "major":
+            return f"{major + 1}.0.0"
+        raise ValueError(f"Unsupported bump kind: {kind}")
+
     def _assert_all_files_at_version(self, ver):
         self.assertIn(f"pkgver={ver}\n", self._read("PKGBUILD"))
         self.assertIn("pkgrel=1\n", self._read("PKGBUILD"))
@@ -86,93 +103,109 @@ class TestBumpVersion(unittest.TestCase):
         with open(pkgbuild_path, "w", encoding="utf-8") as f:
             f.write(content)
 
+        target = self._bumped(self._current_version(), "patch")
         res = self._run_bump("patch")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self.assertIn("Target version: 1.2.5", res.stdout)
-        self._assert_all_files_at_version("1.2.5")
+        self.assertIn(f"Target version: {target}", res.stdout)
+        self._assert_all_files_at_version(target)
 
     def test_explicit_minor_bump(self):
+        target = self._bumped(self._current_version(), "minor")
         res = self._run_bump("minor")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self.assertIn("Target version: 1.3.0", res.stdout)
-        self._assert_all_files_at_version("1.3.0")
+        self.assertIn(f"Target version: {target}", res.stdout)
+        self._assert_all_files_at_version(target)
 
     def test_explicit_major_bump(self):
+        target = self._bumped(self._current_version(), "major")
         res = self._run_bump("major")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self.assertIn("Target version: 2.0.0", res.stdout)
-        self._assert_all_files_at_version("2.0.0")
+        self.assertIn(f"Target version: {target}", res.stdout)
+        self._assert_all_files_at_version(target)
 
     def test_dry_run_leaves_all_files_untouched(self):
         before = {rel: self._read(rel) for rel in VERSIONED_FILES}
+        target = self._bumped(self._current_version(), "minor")
         res = self._run_bump("--dry-run", "minor")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self.assertIn("Target version: 1.3.0", res.stdout)
+        self.assertIn(f"Target version: {target}", res.stdout)
         self.assertIn("Dry-run enabled", res.stdout)
         for rel in VERSIONED_FILES:
             self.assertEqual(self._read(rel), before[rel], msg=f"{rel} was modified during --dry-run")
 
     def test_auto_mode_fix_perf_refactor_bumps_patch(self):
-        self._init_git()
+        cur = self._current_version()
+        target = self._bumped(cur, "patch")
+        self._init_git(initial_tag=f"v{cur}")
         self._commit("fix(cli): handle edge case")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Detected bump: patch", res.stdout)
-        self._assert_all_files_at_version("1.2.5")
+        self._assert_all_files_at_version(target)
 
     def test_auto_mode_feat_bumps_minor(self):
-        self._init_git()
+        cur = self._current_version()
+        target = self._bumped(cur, "minor")
+        self._init_git(initial_tag=f"v{cur}")
         self._commit("fix: small bug")
         self._commit("feat(plugins): add new hook")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Detected bump: minor", res.stdout)
-        self._assert_all_files_at_version("1.3.0")
+        self._assert_all_files_at_version(target)
 
     def test_auto_mode_breaking_bang_bumps_major(self):
-        self._init_git()
+        cur = self._current_version()
+        target = self._bumped(cur, "major")
+        self._init_git(initial_tag=f"v{cur}")
         self._commit("feat!: drop legacy flag")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Detected bump: major", res.stdout)
-        self._assert_all_files_at_version("2.0.0")
+        self._assert_all_files_at_version(target)
 
     def test_auto_mode_breaking_change_footer_bumps_major(self):
-        self._init_git()
+        cur = self._current_version()
+        target = self._bumped(cur, "major")
+        self._init_git(initial_tag=f"v{cur}")
         self._commit("refactor: rework config\n\nBREAKING CHANGE: renamed env var")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Detected bump: major", res.stdout)
-        self._assert_all_files_at_version("2.0.0")
+        self._assert_all_files_at_version(target)
 
     def test_auto_mode_skips_when_head_is_already_tagged(self):
-        self._init_git(initial_tag="v1.2.4")
+        cur = self._current_version()
+        self._init_git(initial_tag=f"v{cur}")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Skipping auto-bump: HEAD is already tagged", res.stdout)
-        self._assert_all_files_at_version("1.2.4")
+        self._assert_all_files_at_version(cur)
 
     def test_auto_mode_skips_chore_release_commit(self):
-        self._init_git(initial_tag="v1.2.3")
-        self._commit("chore(release): bump version to v1.2.4")
+        cur = self._current_version()
+        self._init_git(initial_tag="v0.0.1")
+        self._commit(f"chore(release): bump version to v{cur}")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Skipping auto-bump: HEAD commit", res.stdout)
-        self._assert_all_files_at_version("1.2.4")
+        self._assert_all_files_at_version(cur)
 
     def test_auto_mode_skips_non_bump_commits(self):
-        self._init_git()
+        cur = self._current_version()
+        self._init_git(initial_tag=f"v{cur}")
         self._commit("docs: clarify readme")
         res = self._run_bump("auto")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Skipping auto-bump: no bump-worthy commits", res.stdout)
-        self._assert_all_files_at_version("1.2.4")
+        self._assert_all_files_at_version(cur)
 
     def test_srcinfo_fallback_without_makepkg(self):
         os.remove(os.path.join(self.repo, "paru-wrapper.install"))
+        target = self._bumped(self._current_version(), "patch")
         res = self._run_bump("patch")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self._assert_all_files_at_version("1.2.5")
+        self._assert_all_files_at_version(target)
 
 
 if __name__ == "__main__":
