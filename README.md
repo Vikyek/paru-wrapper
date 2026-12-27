@@ -276,7 +276,7 @@ paru -Syu
 # Install or build packages
 paru -S package-name
 
-# Interactive search-and-install (defers project updates & MKVPKG sync until packages are selected)
+# Interactive search-and-install (defers project updates & LOCALREPO sync until packages are selected)
 paru search-term
 
 # Remove packages with dependency-aware orphan pruning (preserving build-deps by default)

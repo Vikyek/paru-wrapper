@@ -374,7 +374,7 @@ def _verify_sig(sig_path: str, archive_path: str) -> bool:
 
 
 def _ensure_short_sig_symlink(archive_path: str, sig_path: str) -> None:
-    """Ensures the short repo symlink (e.g. MKVPKG.db.sig) points to the .tar.*.sig file."""
+    """Ensures the short repo symlink (e.g. LOCALREPO.db.sig) points to the .tar.*.sig file."""
     short_path = re.sub(r"\.tar.*$", "", archive_path)
     if short_path == archive_path or not os.path.lexists(short_path):
         return
