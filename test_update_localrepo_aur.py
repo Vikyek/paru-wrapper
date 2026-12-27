@@ -289,7 +289,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         self.assertEqual(len(repo_remove_calls), 1)
         self.assertEqual(
             repo_remove_calls[0].args[0],
-            ["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"],
+            ["repo-remove", "-s", "--", "/fake/db.tar.gz", "pkg1"],
         )
         self.assertNotIn("pkg2", repo_remove_calls[0].args[0])
 
@@ -364,7 +364,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         update_localrepo_aur.main()
 
         # pkg1 should be removed because pkg1-git is installed
-        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        mock_run.assert_any_call(["repo-remove", "-s", "--", "/fake/db.tar.gz", "pkg1"], check=True)
 
     @patch('update_localrepo_aur.db_path', '/fake/db.tar.gz')
     @patch('update_localrepo_aur.projects_dir', '/fake/projects')
@@ -390,7 +390,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         update_localrepo_aur.main()
 
         # pkg2 will have result=1, so repo-remove called for pkg2
-        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg2"], check=True)
+        mock_run.assert_any_call(["repo-remove", "-s", "--", "/fake/db.tar.gz", "pkg2"], check=True)
 
     @patch('update_localrepo_aur.db_path', '/fake/db.tar.gz')
     @patch('update_localrepo_aur.projects_dir', '/fake/projects')
@@ -415,7 +415,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         update_localrepo_aur.main()
 
         # pkg1 removed because auto_update_installed is True
-        mock_run.assert_any_call(["repo-remove", "-s", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        mock_run.assert_any_call(["repo-remove", "-s", "--", "/fake/db.tar.gz", "pkg1"], check=True)
         update_localrepo_aur.auto_update_installed = False # Reset
 
     @patch('update_localrepo_aur.db_path', '/fake/db.tar.gz')
@@ -499,7 +499,7 @@ class TestUpdateMkvpkgAur(unittest.TestCase):
         update_localrepo_aur.main()
 
         # Ensure it was called with -s and -k <key>
-        mock_run.assert_any_call(["repo-remove", "-s", "-k", "TESTKEY123", "-w", "--", "/fake/db.tar.gz", "pkg1"], check=True)
+        mock_run.assert_any_call(["repo-remove", "-s", "-k", "TESTKEY123", "--", "/fake/db.tar.gz", "pkg1"], check=True)
 
     @patch.object(update_localrepo_aur, 'db_path', '/fake/db.tar.gz')
     @patch.object(update_localrepo_aur, 'projects_dir', '/fake/projects')

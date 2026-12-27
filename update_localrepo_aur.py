@@ -563,7 +563,7 @@ def main():
                     cmd = ["repo-remove", "-s"]
                     if gpg_key:
                         cmd.extend(["-k", gpg_key])
-                    cmd.extend(["-w", "--", str(db_path)] + batch)
+                    cmd.extend(["--", str(db_path)] + batch)
                     # nosemgrep: dangerous-subprocess-use-tainted-env-args
                     subprocess.run(cmd, check=True) # nosec
                     db_changed = True

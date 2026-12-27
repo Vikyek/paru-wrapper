@@ -796,6 +796,9 @@ class TestParuWrapperRepoSigning(unittest.TestCase):
         with open(os.path.join(self.home_dir, ".makepkg.conf"), "w", encoding="utf-8") as f:
             f.write('GPGKEY="FPR_TEST_KEY"\n')
 
+        with open(os.path.join(self.home_dir, ".makepkg.conf"), "w", encoding="utf-8") as f:
+            f.write('GPGKEY="FPR_TEST_KEY"\n')
+
         conf_dir = os.path.join(self.home_dir, ".config", "paru-wrapper")
         os.makedirs(conf_dir, exist_ok=True)
         with open(os.path.join(conf_dir, "paru-wrapper.conf"), "w", encoding="utf-8") as f:
@@ -843,7 +846,7 @@ class TestParuWrapperRepoSigning(unittest.TestCase):
         self.assertFalse(os.path.exists(stale_pkg))
         self.assertFalse(os.path.exists(stale_sig))
         with open(trace_file, encoding="utf-8") as f:
-            self.assertIn(f"repo-remove:-s -k FPR_TEST_KEY -w {db_path} demo", f.read())
+            self.assertIn(f"repo-remove:-s -k FPR_TEST_KEY {db_path} demo", f.read())
 
 
 class TestParuWrapperRebuildResilience(unittest.TestCase):
@@ -3010,6 +3013,9 @@ exit 0
     def test_namcap_env_overrides_config_and_release_fallback_respects_strict(self):
         """Caller env overrides config mode and release fallback runs Namcap preflight."""
         bash_bin = shutil.which("bash") or "/bin/bash"
+        with open(os.path.join(self.home_dir, ".makepkg.conf"), "w", encoding="utf-8") as f:
+            f.write('GPGKEY="FPR_TEST_KEY"\n')
+
         conf_dir = os.path.join(self.home_dir, ".config", "paru-wrapper")
         os.makedirs(conf_dir, exist_ok=True)
         with open(os.path.join(conf_dir, "paru-wrapper.conf"), "w", encoding="utf-8") as conf_file:
@@ -3197,6 +3203,68 @@ exit 0
         self.assertEqual(res.returncode, 1)
         self.assertEqual(res.stderr.strip(), "")
         self.assertTrue(os.path.isdir(broken_clone))
+
+    def _run_cleanup_hooks_repo_add(self, repo_add_exit_code):
+        repo_dir = os.path.join(self.tmpdir.name, "repo")
+        os.makedirs(repo_dir, exist_ok=True)
+        db_path = os.path.join(repo_dir, "MKVPKG.db.tar.gz")
+        with open(db_path, "wb") as f:
+            f.write(b"")
+        new_pkg = os.path.join(repo_dir, "demo-1.0-1-any.pkg.tar.zst")
+
+        with open(os.path.join(self.home_dir, ".makepkg.conf"), "w", encoding="utf-8") as f:
+            f.write('GPGKEY="FPR_TEST_KEY"\n')
+
+        conf_dir = os.path.join(self.home_dir, ".config", "paru-wrapper")
+        os.makedirs(conf_dir, exist_ok=True)
+        with open(os.path.join(conf_dir, "paru-wrapper.conf"), "w", encoding="utf-8") as f:
+            f.write(
+                'PARU_WRAPPER_REPO="MKVPKG"\n'
+                f'PARU_WRAPPER_REPO_DB="{db_path}"\n'
+                f'PARU_WRAPPER_PROJECTS_DIR="{self.projects_dir}"\n'
+            )
+
+        trace_file = os.path.join(self.tmpdir.name, "repo_add_trace.log")
+        self._write_exec(
+            "repo-add",
+            f'#!/usr/bin/env bash\necho "repo-add:$*" >> "{trace_file}"\nexit {repo_add_exit_code}\n',
+        )
+        self._write_exec(
+            "pacman",
+            '#!/usr/bin/env bash\nif [[ "${1:-}" == "-Si" ]]; then\n  printf "Repository      : extra\\nName            : demo\\n"\n  exit 0\nfi\nexit 1\n',
+        )
+        mock_paru = self._write_exec(
+            "mock-paru",
+            f'#!/usr/bin/env bash\ntouch -d "+2 seconds" "{new_pkg}"\nexit 0\n',
+        )
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        res = subprocess.run(
+            [PARU_WRAPPER_PATH, "-S", "demo"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        return res, trace_file, db_path, new_pkg
+
+    def test_cleanup_hooks_repo_add_omits_w_and_reports_success(self):
+        """Automatic repo DB update passes valid flags (no -w) to repo-add and reports success."""
+        res, trace_file, db_path, new_pkg = self._run_cleanup_hooks_repo_add(0)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        with open(trace_file, encoding="utf-8") as f:
+            trace = f.read()
+        self.assertIn(f"repo-add:-s -k FPR_TEST_KEY -R {db_path} {new_pkg}", trace)
+        self.assertNotIn(" -w ", trace)
+        self.assertIn("MKVPKG repository database updated successfully.", res.stderr)
+        self.assertNotIn("Failed to update repository database", res.stderr)
+
+    def test_cleanup_hooks_repo_add_failure_does_not_claim_success(self):
+        """When repo-add fails, paru-wrapper warns and does not report DB update success."""
+        res, _trace_file, _db_path, _new_pkg = self._run_cleanup_hooks_repo_add(1)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("Warning: Failed to update repository database", res.stderr)
+        self.assertNotIn("MKVPKG repository database updated successfully.", res.stderr)
 
 
 if __name__ == "__main__":

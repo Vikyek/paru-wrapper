@@ -2294,11 +2294,14 @@ if [ "$is_transaction" = true ]; then
                 local repo_sign_flags=()
                 get_repo_sign_flags repo_sign_flags
                 if [ "$DRY_RUN" = true ]; then
-                    msg_info "DRY RUN: would run: repo-add ${repo_sign_flags[*]} -R -w \"${PARU_WRAPPER_REPO_DB}\" \"${new_pkgs[*]}\""
+                    msg_info "DRY RUN: would run: repo-add ${repo_sign_flags[*]} -R \"${PARU_WRAPPER_REPO_DB}\" \"${new_pkgs[*]}\""
                 else
                     if ensure_repo_lock_clear "$PARU_WRAPPER_REPO_DB"; then
-                        run_as_repo_owner repo-add "${repo_sign_flags[@]}" -R -w "$PARU_WRAPPER_REPO_DB" "${new_pkgs[@]}" || msg_warn "Failed to update repository database"
-                        msg_info "$PARU_WRAPPER_REPO repository database updated successfully."
+                        if run_as_repo_owner repo-add "${repo_sign_flags[@]}" -R "$PARU_WRAPPER_REPO_DB" "${new_pkgs[@]}"; then
+                            msg_info "$PARU_WRAPPER_REPO repository database updated successfully."
+                        else
+                            msg_warn "Failed to update repository database"
+                        fi
                     else
                         msg_warn "Skipping repository database update because lockfile could not be acquired."
                     fi
@@ -2361,7 +2364,7 @@ if [ "$is_transaction" = true ]; then
                 if ensure_repo_lock_clear "$PARU_WRAPPER_REPO_DB"; then
                     repo_sign_flags=()
                     get_repo_sign_flags repo_sign_flags
-                    run_as_repo_owner repo-remove "${repo_sign_flags[@]}" -w "$PARU_WRAPPER_REPO_DB" "$pkg_name" >/dev/null 2>&1 || true
+                    run_as_repo_owner repo-remove "${repo_sign_flags[@]}" "$PARU_WRAPPER_REPO_DB" "$pkg_name" >/dev/null 2>&1 || true
                 fi
             done
             sudo pacman -Sy >/dev/null 2>&1 || true
