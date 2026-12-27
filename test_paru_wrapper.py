@@ -3132,5 +3132,72 @@ exit 0
         self.assertIn("Detected missing build dependency", res.stderr)
         with open(calls_file, encoding="utf-8") as f:
             self.assertEqual(f.read().strip(), "2")
+
+    def test_default_color_always_and_explicit_color_preserved(self):
+        """Default invocations inject --color=always while explicit --color and NO_COLOR are respected."""
+        trace_file = os.path.join(self.tmpdir.name, "color_trace.log")
+        mock_paru = self._write_exec(
+            "mock-paru",
+            f'#!/usr/bin/env bash\necho "paru:$*" >> "{trace_file}"\nexit 0\n',
+        )
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        env.pop("NO_COLOR", None)
+
+        # 1. Read-only query without --color gets --color=always
+        res = subprocess.run([PARU_WRAPPER_PATH, "-Si", "bash"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        # 2. Explicit --color never (cachy-update / arch-update style) is preserved
+        res = subprocess.run([PARU_WRAPPER_PATH, "--color", "never", "-Qua"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        # 3. Explicit --color=auto is preserved
+        res = subprocess.run([PARU_WRAPPER_PATH, "--color=auto", "-Qua"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        # 4. Transaction with explicit --color always -Sua is preserved without duplicate --color
+        res = subprocess.run([PARU_WRAPPER_PATH, "--color", "always", "-Sua"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        # 5. NO_COLOR suppresses default --color=always injection
+        env_no_color = dict(env)
+        env_no_color["NO_COLOR"] = "1"
+        res = subprocess.run([PARU_WRAPPER_PATH, "-Si", "bash"], env=env_no_color, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        with open(trace_file, encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f if ln.strip()]
+
+        self.assertEqual(lines[0], "paru:-Si bash --color=always")
+        self.assertEqual(lines[1], "paru:--color never -Qua")
+        self.assertEqual(lines[2], "paru:--color=auto -Qua")
+        self.assertIn("paru:--pacman /usr/bin/pacman-wrapper --color always -Sua", lines)
+        self.assertEqual(lines[-1], "paru:-Si bash")
+
+    def test_readonly_query_fast_path_skips_clone_purge_and_retries(self):
+        """Read-only -Qua queries bypass clone cache pruning and exit-1 retry/network-wait loops."""
+        broken_clone = os.path.join(self.clone_dir, "broken-pkg")
+        os.makedirs(broken_clone, exist_ok=True)
+        mock_paru = self._write_exec(
+            "mock-paru",
+            '#!/usr/bin/env bash\nexit 1\n',
+        )
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_NET_CHECK_CMD"] = "false"
+
+        res = subprocess.run(
+            [PARU_WRAPPER_PATH, "--color", "never", "-Qua"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(res.stderr.strip(), "")
+        self.assertTrue(os.path.isdir(broken_clone))
+
+
 if __name__ == "__main__":
     unittest.main()
