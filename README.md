@@ -49,7 +49,7 @@ paru-wrapper --wrapper-version
   AUR builds; reports missing or malformed metadata before compilation. Set
   `PARU_WRAPPER_NAMCAP_MODE=strict` to block builds on any Namcap finding
   (warnings or errors) or non-zero exit status, or `off` to disable it.
-- **Resilient AUR Verification, Haskell Preflight & `-git` Fallback:** Retries transient AUR RPC failures without misreporting packages as missing from AUR, respects `SAFE_LOCAL_IDIOM` / `ACCEPT` verdicts in `verify_pkg`, runs `ghc-pkg check --simple-output` diagnostics before Haskell builds, and automatically falls back to non-`-git` release packages on broken `-git` builds (recording state in `~/.local/state/paru-wrapper/git-fallbacks.tsv` and retrying when a newer commit appears).
+- **Resilient AUR Verification, Haskell Preflight & `-git` Fallback:** Retries transient AUR RPC failures without misreporting packages as missing from AUR, respects `SAFE_LOCAL_IDIOM` / `ACCEPT` verdicts in `verify_pkg`, runs `ghc-pkg check --simple-output` diagnostics before Haskell builds, and automatically falls back to non-`-git` release packages on broken `-git` builds (recording state in `~/.local/state/paru-wrapper/git-fallbacks.tsv`, retrying when a newer commit appears, auto-pruning entries during `-Syu` if the fallback release package is no longer installed, auto-clearing entries on explicit `-S <release_pkg>` or `-R* <pkg>`, or manually via `--clear-fallback <pkg>`).
 - **Transparent Dual Wrapper & Always-Color Default:** Wraps both `paru` and `pacman` seamlessly. Injects `--color=always` by default when `--color` (or `NO_COLOR`) is not set so piped/scripted output stays colored, while preserving explicit `--color` flags (such as `--color never -Qua` / `--color <opt> -Sua` from `arch-update` / `cachy-update`), passing `-U`/`--upgrade` targets and local package paths (`.pkg.tar.*`) or URLs straight through without AUR RPC lookups, and routing local/query commands (`-Q*`, `-T*`, `-h`, `-V`) directly to `/usr/bin/paru` without clone-cache scans or retry overhead.
 - **Resilient Download Recovery:** Automatically detects mid-download network drops and interrupted partial downloads (`.part`), waits with exponential backoff for connectivity recovery, and re-runs `paru`/`makepkg` so `pacman` and `makepkg` (`curl -C -`) resume seamlessly from `.part` files.
 
@@ -263,6 +263,9 @@ paru-wrapper --wrapper-help
 
 # Display wrapper version
 paru-wrapper --wrapper-version
+
+# Manually clear a recorded -git fallback entry (accepts either -git or release package name)
+paru-wrapper --clear-fallback package-name
 ```
 
 ### Transparent Daily Operations

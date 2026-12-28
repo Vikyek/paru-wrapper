@@ -26,6 +26,7 @@ Usage:
 
 Wrapper Options:
     --gittinator            Scan installed AUR packages and migrate to -git variants
+    --clear-fallback <pkg>  Manually remove a recorded -git fallback entry and exit
     --low-priority          Run paru/makepkg builds with low CPU/IO priority (default)
     --no-low-priority       Disable low-priority CPU/IO throttling for this run
     --no-batch              Install FORCE_REBUILD packages individually instead of batched pacman -U
@@ -800,19 +801,58 @@ _record_git_fallback() {
     run_as_build_user mv -f -T "$tmp_tsv" "$GIT_FALLBACKS_FILE" 2>/dev/null || mv -f -T "$tmp_tsv" "$GIT_FALLBACKS_FILE"
 }
 
-_remove_git_fallback() {
-    local git_pkg="$1"
-    [[ -f "$GIT_FALLBACKS_FILE" ]] || return 0
-    grep -q "^${git_pkg}"$'\t' "$GIT_FALLBACKS_FILE" 2>/dev/null || return 0
+# Remove fallback entries from GIT_FALLBACKS_FILE matching target.
+# mode: "git" (col 1, default), "release" (col 2), or "any" (col 1 or col 2).
+# Returns 0 if any entry was removed, 1 if no matching entry existed.
+_clear_git_fallback() {
+    local target="$1"
+    local mode="${2:-git}"
+    [[ -n "$target" && -f "${GIT_FALLBACKS_FILE:-}" ]] || return 1
 
-    local tmp_tsv
+    local tmp_tsv removed=false
     tmp_tsv=$(run_as_build_user mktemp "${STATE_DIR}/git-fallbacks.XXXXXX")
-    awk -F '\t' -v target="$git_pkg" '$1 != target && NF >= 3 { print }' "$GIT_FALLBACKS_FILE" > "$tmp_tsv" 2>/dev/null || true
+    if awk -F '\t' -v target="$target" -v mode="$mode" '
+        NF < 3 { next }
+        (mode == "git" && $1 == target) ||
+        (mode == "release" && $2 == target) ||
+        (mode == "any" && ($1 == target || $2 == target)) {
+            found++
+            next
+        }
+        { print }
+        END { exit (found > 0 ? 0 : 1) }
+    ' "$GIT_FALLBACKS_FILE" > "$tmp_tsv" 2>/dev/null; then
+        removed=true
+    fi
+
+    if [[ "$removed" != true ]]; then
+        rm -f "$tmp_tsv"
+        return 1
+    fi
+
     if [[ -s "$tmp_tsv" ]]; then
         run_as_build_user mv -f -T "$tmp_tsv" "$GIT_FALLBACKS_FILE" 2>/dev/null || mv -f -T "$tmp_tsv" "$GIT_FALLBACKS_FILE"
     else
         rm -f "$tmp_tsv" "$GIT_FALLBACKS_FILE"
     fi
+    return 0
+}
+
+_remove_git_fallback() {
+    _clear_git_fallback "$1" git || true
+}
+
+_clear_explicit_sync_fallbacks() {
+    [[ "${DRY_RUN:-false}" != true ]] || return 0
+    [[ "${is_upgrade_op:-false}" != true && "${is_system_upgrade:-false}" != true ]] || return 0
+    [[ ${#non_passthrough_targets[@]} -gt 0 ]] || return 0
+    local _t _tname
+    for _t in "${non_passthrough_targets[@]}"; do
+        _tname="${_t#*/}"
+        if _clear_git_fallback "$_tname" release; then
+            msg_info "Cleared git fallback entry for '$_tname' after explicit release install."
+        fi
+    done
 }
 
 _build_and_install_release_aur_pkg() {
@@ -914,19 +954,30 @@ _process_git_fallbacks_retry() {
     mapfile -t rows < "$GIT_FALLBACKS_FILE"
     [[ ${#rows[@]} -gt 0 ]] || return 0
 
+    local -a active_rows=()
     local -a git_pkgs_to_query=()
     local row git_pkg release_pkg failed_commit ts
     for row in "${rows[@]}"; do
         IFS=$'\t' read -r git_pkg release_pkg failed_commit ts <<< "$row"
         [[ -n "$git_pkg" && -n "$release_pkg" ]] || continue
         [[ -n "${explicit_set["$git_pkg"]:-}" ]] && continue
+        if ! pacman -Qq "$release_pkg" >/dev/null 2>&1; then
+            if [[ "${DRY_RUN:-false}" == true ]]; then
+                msg_info "DRY RUN: would prune stale fallback entry '$git_pkg' ('$release_pkg' is no longer installed)"
+            else
+                msg_info "Pruning stale fallback entry '$git_pkg' ('$release_pkg' is no longer installed)."
+                _remove_git_fallback "$git_pkg"
+            fi
+            continue
+        fi
+        active_rows+=("$row")
         git_pkgs_to_query+=("$git_pkg")
     done
     [[ ${#git_pkgs_to_query[@]} -gt 0 ]] || return 0
 
     fetch_aur_metadata_batch "${git_pkgs_to_query[@]}"
 
-    for row in "${rows[@]}"; do
+    for row in "${active_rows[@]}"; do
         IFS=$'\t' read -r git_pkg release_pkg failed_commit ts <<< "$row"
         [[ -n "$git_pkg" && -n "$release_pkg" ]] || continue
         [[ -n "${explicit_set["$git_pkg"]:-}" ]] && continue
@@ -946,7 +997,6 @@ _process_git_fallbacks_retry() {
         fi
 
         if [[ -z "$latest_commit" || "$latest_commit" == "unknown" || "$latest_commit" == "$failed_commit" ]]; then
-            msg_info "No new commit yet for fallback '$git_pkg' (still at ${failed_commit}); keeping '$release_pkg'."
             [[ -d "$check_dir" ]] && rm -rf "$check_dir"
             continue
         fi
@@ -1977,8 +2027,24 @@ LOW_PRIORITY="$PARU_WRAPPER_LOW_PRIORITY"
 CLEANUP_BUILDDEPS="$PARU_WRAPPER_CLEANUP_BUILDDEPS"
 BATCH_INSTALL="$PARU_WRAPPER_BATCH_INSTALL"
 POSITIONAL_ARGS=()
+clear_fallback_requested=false
+clear_fallback_target=""
+_expect_clear_fallback=false
 for arg in "$@"; do
+    if [[ "$_expect_clear_fallback" == true ]]; then
+        clear_fallback_target="$arg"
+        _expect_clear_fallback=false
+        continue
+    fi
     case "$arg" in
+        --clear-fallback)
+            clear_fallback_requested=true
+            _expect_clear_fallback=true
+            ;;
+        --clear-fallback=*)
+            clear_fallback_requested=true
+            clear_fallback_target="${arg#*=}"
+            ;;
         --dry-run|-n)
             DRY_RUN=true
             ;;
@@ -2005,6 +2071,23 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+if [[ "$clear_fallback_requested" == true ]]; then
+    if [[ "$_expect_clear_fallback" == true || -z "$clear_fallback_target" || "$clear_fallback_target" == -* || ${#POSITIONAL_ARGS[@]} -gt 0 ]]; then
+        echo "Usage: paru-wrapper --clear-fallback <pkg>" >&2
+        exit 1
+    fi
+    clear_pkg="${clear_fallback_target#*/}"
+    if [[ "$DRY_RUN" == true ]]; then
+        msg_info "DRY RUN: would clear git fallback entry for '$clear_pkg'"
+    elif _clear_git_fallback "$clear_pkg" any; then
+        msg_info "Cleared git fallback entry for '$clear_pkg'."
+    else
+        msg_info "No git fallback entry found for '$clear_pkg'."
+    fi
+    exit 0
+fi
+
 set -- "${POSITIONAL_ARGS[@]}"
 
 _PARU_VALUE_FLAGS='--aururl|--aurrpcurl|--editor|--makepkg|--pacman|--pacman-conf|--git|--gpg|--sudo|--pkgctl|--fm|--bat|--makepkgconf|--editorflags|--mflags|--gitflags|--gpgflags|--sudoflags|--batflags|--fmflags|--chrootflags|--chrootpkgs|--rootchrootpkgs|--completioninterval|--minimumreleaseage|--minimumreleaseageexclude|--sortby|--searchby|--limit|--develsuffixes|--builddir|--clonedir|--develfile|--dbpath|--root|--ask|--cachedir|--arch|--color|--config|--gpgdir|--hookdir|--logfile|--sysroot|--ignore|--ignoregroup|--ignoredevel|--assume-installed|--print-format|--overwrite|--mode'
@@ -2072,6 +2155,37 @@ _is_readonly_query_args() {
         esac
     done
     [[ "$has_ro_op" == true ]]
+}
+
+_is_remove_op_args() {
+    local arg expect_val=false
+    for arg in "$@"; do
+        if [[ "$expect_val" == true ]]; then
+            expect_val=false
+            continue
+        fi
+        if [[ "$arg" == "--" ]]; then
+            break
+        fi
+        if [[ "$arg" == --*=* ]]; then
+            continue
+        fi
+        if [[ "$arg" =~ ^($_PARU_VALUE_FLAGS)$ ]] || [[ "$arg" =~ ^-[a-zA-Z]*[br]$ ]]; then
+            expect_val=true
+            continue
+        fi
+        case "$arg" in
+            --remove)
+                return 0
+                ;;
+            -*)
+                if [[ "$arg" =~ ^-[a-zA-Z]*R[a-zA-Z]*$ ]]; then
+                    return 0
+                fi
+                ;;
+        esac
+    done
+    return 1
 }
 
 # Split CLI arguments into flag args (preserving attached values) and positional targets
@@ -2155,6 +2269,14 @@ fi
 
 # Safely clean up any stale disabled hooks from a dead previous transaction
 _cleanup_stale_hooks
+
+is_remove_op=false
+remove_targets=()
+if [ "$is_transaction" = false ] && [ "$is_search_install" = false ] && _is_remove_op_args "$@"; then
+    is_remove_op=true
+    _remove_flags=()
+    split_paru_args _remove_flags remove_targets "$@"
+fi
 
 if [ "$is_search_install" = true ]; then
     if [ "$DRY_RUN" = true ]; then
@@ -2344,7 +2466,7 @@ if [ "$is_transaction" = true ]; then
         if [[ "$arg" == "--rebuild" || "$arg" == "--redownload" ]]; then
             is_rebuild_cmd=true
         fi
-        if [[ "$arg" =~ ^-S[a-zA-Z]*u[a-zA-Z]*$ || "$arg" == "--sysupgrade" ]]; then
+        if [[ "$arg" =~ ^-[a-zA-Z]*u[a-zA-Z]*$ || "$arg" == "--sysupgrade" ]]; then
             is_system_upgrade=true
         fi
     done
@@ -2653,6 +2775,7 @@ if [ "$is_transaction" = true ]; then
             msg_warn "Rebuild completed with failures for: ${force_rebuild_failures[*]}"
             exit 1
         fi
+        _clear_explicit_sync_fallbacks
         msg_info "All requested targets rebuilt locally. Skipping paru execution."
         exit 0
     fi
@@ -2823,6 +2946,19 @@ fi
 if [ "${exit_code:-0}" -eq 0 ] && [ ${#force_rebuild_failures[@]} -gt 0 ]; then
     msg_warn "Rebuild completed with failures for: ${force_rebuild_failures[*]}"
     exit_code=1
+fi
+
+if [ "${exit_code:-0}" -eq 0 ]; then
+    if [ "$is_transaction" = true ]; then
+        _clear_explicit_sync_fallbacks
+    elif [ "${is_remove_op:-false}" = true ] && [ "${DRY_RUN:-false}" != true ] && [ ${#remove_targets[@]} -gt 0 ]; then
+        for _rt in "${remove_targets[@]}"; do
+            _rt_name="${_rt#*/}"
+            if _clear_git_fallback "$_rt_name" any; then
+                msg_info "Cleared git fallback entry for '$_rt_name' after package removal."
+            fi
+        done
+    fi
 fi
 
 if [ "${exit_code:-0}" -eq 0 ] && [ "$is_transaction" = true ] && [ "${hooks_disabled:-false}" = true ]; then

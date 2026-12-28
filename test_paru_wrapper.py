@@ -2352,7 +2352,8 @@ exit 0
             f.write("")
         res_same = subprocess.run([PARU_WRAPPER_PATH, "-Syu"], env=env, capture_output=True, text=True)
         self.assertEqual(res_same.returncode, 0, msg=res_same.stderr)
-        self.assertIn("No new commit yet for fallback 'shellcheck-git'", res_same.stderr)
+        self.assertNotIn("No new commit yet for fallback 'shellcheck-git'", res_same.stderr)
+        self.assertNotIn("New commit available for 'shellcheck-git'", res_same.stderr)
         with open(trace_file, encoding="utf-8") as f:
             self.assertNotIn("makepkg:", f.read())
 
@@ -3265,6 +3266,202 @@ exit 0
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Warning: Failed to update repository database", res.stderr)
         self.assertNotIn("MKVPKG repository database updated successfully.", res.stderr)
+
+    def test_git_fallback_auto_prunes_when_release_pkg_uninstalled_during_syu(self):
+        """During -Syu, fallback entries whose release_pkg is no longer installed are auto-pruned and not retried."""
+        tsv_path = os.path.join(self.state_dir, "git-fallbacks.tsv")
+        with open(tsv_path, "w", encoding="utf-8") as f:
+            f.write(
+                "stale-tool-git\tstale-tool\t1111111111111111111111111111111111111111\t2026-12-28T00:00:00Z\n"
+                "active-tool-git\tactive-tool\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t2026-12-28T00:00:00Z\n"
+            )
+
+        trace_file = os.path.join(self.tmpdir.name, "prune_trace.log")
+        self._write_exec(
+            "pacman",
+            """#!/usr/bin/env bash
+if [[ "${1:-}" == "-Qq" ]]; then
+    [[ "${2:-}" == "active-tool" ]] && exit 0
+    exit 1
+fi
+exit 0
+""",
+        )
+        self._write_exec(
+            "curl",
+            f"""#!/usr/bin/env bash
+echo "curl:$*" >> "{trace_file}"
+echo '{{"results":[{{"Name":"active-tool-git","PackageBase":"active-tool-git","Version":"r10-1"}}]}}'
+""",
+        )
+        self._write_exec(
+            "git",
+            f"""#!/usr/bin/env bash
+echo "git:$*" >> "{trace_file}"
+if [[ "$1" == "clone" ]]; then
+    mkdir -p "$5"
+    printf 'pkgname=active-tool-git\\npkgver=1\\npkgrel=1\\nsource=("git+https://example.com/active.git")\\n' > "$5/PKGBUILD"
+fi
+exit 0
+""",
+        )
+        self._write_exec(
+            "ls-remote-unused",
+            "#!/usr/bin/env bash\nexit 0\n",
+        )
+        mock_paru = self._write_exec(
+            "mock-paru",
+            '#!/usr/bin/env bash\n[[ "${1:-}" == "-Quq" ]] && exit 0\nexit 0\n',
+        )
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        res = subprocess.run([PARU_WRAPPER_PATH, "-Syu"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("Pruning stale fallback entry 'stale-tool-git' ('stale-tool' is no longer installed).", res.stderr)
+
+        with open(tsv_path, encoding="utf-8") as f:
+            remaining = [ln.strip() for ln in f if ln.strip()]
+        self.assertEqual(len(remaining), 1)
+        self.assertTrue(remaining[0].startswith("active-tool-git\tactive-tool\t"))
+
+        with open(trace_file, encoding="utf-8") as f:
+            trace = f.read()
+        self.assertNotIn("stale-tool-git", trace)
+
+        # If the only entry is uninstalled, git-fallbacks.tsv is deleted without querying AUR
+        with open(tsv_path, "w", encoding="utf-8") as f:
+            f.write("stale-tool-git\tstale-tool\t1111111111111111111111111111111111111111\t2026-12-28T00:00:00Z\n")
+        with open(trace_file, "w", encoding="utf-8") as f:
+            f.write("")
+        res_empty = subprocess.run([PARU_WRAPPER_PATH, "-Syu"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_empty.returncode, 0, msg=res_empty.stderr)
+        self.assertFalse(os.path.exists(tsv_path))
+        with open(trace_file, encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), "")
+
+    def test_git_fallback_clears_on_explicit_sync_and_remove(self):
+        """Explicit -S <release_pkg> (not -Syu) and -R* <pkg> clear matching git-fallbacks.tsv entries on success."""
+        tsv_path = os.path.join(self.state_dir, "git-fallbacks.tsv")
+        with open(tsv_path, "w", encoding="utf-8") as f:
+            f.write(
+                "alpha-git\talpha\t1111111111111111111111111111111111111111\t2026-12-28T00:00:00Z\n"
+                "beta-git\tbeta\t2222222222222222222222222222222222222222\t2026-12-28T00:00:00Z\n"
+                "gamma-git\tgamma\t3333333333333333333333333333333333333333\t2026-12-28T00:00:00Z\n"
+            )
+
+        fail_paru_file = os.path.join(self.tmpdir.name, "fail_paru")
+        self._write_exec(
+            "pacman",
+            """#!/usr/bin/env bash
+if [[ "${1:-}" == "-Si" ]]; then
+    shift
+    for pkg in "$@"; do
+        printf 'Repository      : extra\\nName            : %s\\n' "${pkg#*/}"
+    done
+    exit 0
+fi
+if [[ "${1:-}" == "-Qq" ]]; then
+    exit 0
+fi
+exit 0
+""",
+        )
+        mock_paru = self._write_exec(
+            "mock-paru",
+            f"""#!/usr/bin/env bash
+[[ "${{1:-}}" == "-Quq" ]] && exit 0
+if [[ -f "{fail_paru_file}" ]]; then
+    exit 1
+fi
+exit 0
+""",
+        )
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_NET_CHECK_CMD"] = "false"
+
+        # 1. Failed -S alpha must NOT clear alpha-git
+        with open(fail_paru_file, "w", encoding="utf-8") as f:
+            f.write("1")
+        res_fail_s = subprocess.run([PARU_WRAPPER_PATH, "-S", "alpha"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(res_fail_s.returncode, 0)
+        with open(tsv_path, encoding="utf-8") as f:
+            self.assertIn("alpha-git\talpha\t", f.read())
+
+        # 2. Failed -R beta must NOT clear beta-git
+        res_fail_r = subprocess.run([PARU_WRAPPER_PATH, "-R", "beta"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(res_fail_r.returncode, 0)
+        with open(tsv_path, encoding="utf-8") as f:
+            self.assertIn("beta-git\tbeta\t", f.read())
+
+        os.remove(fail_paru_file)
+
+        # 3. -Syu alpha (sysupgrade) must NOT clear via explicit-sync rule
+        res_syu = subprocess.run([PARU_WRAPPER_PATH, "-Syu", "alpha"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_syu.returncode, 0, msg=res_syu.stderr)
+        with open(tsv_path, encoding="utf-8") as f:
+            self.assertIn("alpha-git\talpha\t", f.read())
+
+        # 4. Successful explicit -S alpha clears alpha-git -> alpha
+        res_s = subprocess.run([PARU_WRAPPER_PATH, "-S", "alpha"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_s.returncode, 0, msg=res_s.stderr)
+        self.assertIn("Cleared git fallback entry for 'alpha'", res_s.stderr)
+        with open(tsv_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertNotIn("alpha-git\talpha\t", content)
+        self.assertIn("beta-git\tbeta\t", content)
+
+        # 5. Successful -R beta clears beta-git -> beta (matched via release_pkg)
+        res_r = subprocess.run([PARU_WRAPPER_PATH, "-R", "beta"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_r.returncode, 0, msg=res_r.stderr)
+        self.assertIn("Cleared git fallback entry for 'beta'", res_r.stderr)
+        with open(tsv_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertNotIn("beta-git\tbeta\t", content)
+        self.assertIn("gamma-git\tgamma\t", content)
+
+        # 6. Successful -Rns gamma-git clears gamma-git -> gamma (matched via git_pkg)
+        res_rns = subprocess.run([PARU_WRAPPER_PATH, "-Rns", "gamma-git"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_rns.returncode, 0, msg=res_rns.stderr)
+        self.assertIn("Cleared git fallback entry for 'gamma-git'", res_rns.stderr)
+        self.assertFalse(os.path.exists(tsv_path))
+
+    def test_clear_fallback_cli_option_and_help(self):
+        """--clear-fallback accepts git_pkg or release_pkg, exits cleanly, and is documented in --wrapper-help."""
+        env = self._base_env()
+
+        help_res = subprocess.run([PARU_WRAPPER_PATH, "--wrapper-help"], env=env, capture_output=True, text=True)
+        self.assertEqual(help_res.returncode, 0, msg=help_res.stderr)
+        self.assertIn("--clear-fallback", help_res.stdout)
+
+        tsv_path = os.path.join(self.state_dir, "git-fallbacks.tsv")
+        with open(tsv_path, "w", encoding="utf-8") as f:
+            f.write(
+                "one-git\tone\t1111111111111111111111111111111111111111\t2026-12-28T00:00:00Z\n"
+                "two-git\ttwo\t2222222222222222222222222222222222222222\t2026-12-28T00:00:00Z\n"
+            )
+
+        res_rel = subprocess.run([PARU_WRAPPER_PATH, "--clear-fallback", "one"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_rel.returncode, 0, msg=res_rel.stderr)
+        self.assertIn("Cleared git fallback entry for 'one'", res_rel.stderr)
+        with open(tsv_path, encoding="utf-8") as f:
+            content = f.read()
+        self.assertNotIn("one-git\tone\t", content)
+        self.assertIn("two-git\ttwo\t", content)
+
+        res_git = subprocess.run([PARU_WRAPPER_PATH, "--clear-fallback", "two-git"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_git.returncode, 0, msg=res_git.stderr)
+        self.assertIn("Cleared git fallback entry for 'two-git'", res_git.stderr)
+        self.assertFalse(os.path.exists(tsv_path))
+
+        res_missing = subprocess.run([PARU_WRAPPER_PATH, "--clear-fallback", "nonexistent"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_missing.returncode, 0, msg=res_missing.stderr)
+        self.assertIn("No git fallback entry found for 'nonexistent'", res_missing.stderr)
+
+        res_bad = subprocess.run([PARU_WRAPPER_PATH, "--clear-fallback"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(res_bad.returncode, 0)
+        self.assertIn("Usage: paru-wrapper --clear-fallback <pkg>", res_bad.stderr)
 
 
 if __name__ == "__main__":
