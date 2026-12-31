@@ -2665,7 +2665,7 @@ if [ "$is_transaction" = true ]; then
                 elif [[ "$pkg" == aur/* ]]; then
                     filtered_targets+=("$pkg")
                 else
-                    msg_warn "Package '$pkg' is not in the AUR and no source found in ${PARU_WRAPPER_PROJECTS_DIR}. Skipping."
+                    skipped_missing_aur_pkgs+=("$pkg")
                 fi
             elif [ "${FORCE_REBUILD:-0}" = "1" ]; then
                 # Force rebuild standard AUR package from source to link against new libraries
@@ -2759,6 +2759,9 @@ if [ "$is_transaction" = true ]; then
                     force_rebuild_failures+=("$_bp")
                 fi
             done
+        fi
+        if [ ${#skipped_missing_aur_pkgs[@]} -gt 0 ]; then
+            msg_warn "Skipped ${#skipped_missing_aur_pkgs[@]} package(s) not in AUR and not found in ${PARU_WRAPPER_PROJECTS_DIR}: ${skipped_missing_aur_pkgs[*]}"
         fi
         if [ ${#_batch_cleanup_dirs[@]} -gt 0 ]; then
             rm -rf "${_batch_cleanup_dirs[@]}" 2>/dev/null || true
