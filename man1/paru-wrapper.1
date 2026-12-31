@@ -1,4 +1,4 @@
-.TH PARU-WRAPPER 1 "November 2026" "paru-wrapper 1.3.0" "User Commands"
+.TH PARU-WRAPPER 1 "November 2026" "paru-wrapper 1.3.1" "User Commands"
 .SH NAME
 paru-wrapper \- Enhanced paru wrapper with local AUR repository management, modular plugin hooks, and VCS migrations
 .SH SYNOPSIS
@@ -84,7 +84,7 @@ Automatically unmarks packages from the rebuild queue upon recompilation (requir
 Fetches fast-forward updates for clean git repositories residing in \fIPARU_WRAPPER_PROJECTS_DIR\fR and rebuilds/installs updated packages that are already installed.
 .TP
 .B 30-rebuild-check.sh
-Analyzes installed packages for broken shared library bindings after system updates (requires \fBrebuild-check-hook\fR) and automatically rebuilds flagged packages when \fBPARU_WRAPPER_AUTO_REBUILD\fR is enabled.
+Checks installed dependencies of AUR build targets via \fBcheckrebuild\fR before building (\fIpre-build\fR), analyzes installed packages for broken shared library bindings after system updates (requires \fBrebuild-check-hook\fR), and automatically rebuilds flagged packages when \fBPARU_WRAPPER_AUTO_REBUILD\fR is enabled.
 .TP
 .B 35-sysctl-check.sh
 Re-applies kernel sysctl settings via \fBsystemd-sysctl\fR after package transactions to catch transient procfs errors.
@@ -118,7 +118,7 @@ Controls optional \fBnamcap\fR PKGBUILD preflight before cloned AUR builds: \fIw
 Controls auto-acceptance of \fBverify_pkg\fR danger scores (default: \fI0\fR, allowing \fICLEAN\fR, \fISAFE_LOCAL_IDIOM\fR, and \fIACCEPT\fR verdicts while blocking \fISUSPICIOUS\fR and \fICRITICAL_RISK\fR). Set to \fI1\fR/\fItrue\fR to auto-accept non-critical warnings, or an integer threshold above 1.
 .TP
 .B PARU_WRAPPER_REPO
-Custom local repository name.
+Custom local repository name. Automatically skipped with a single warning if disabled/commented out in \fIpacman.conf\fR or unavailable.
 .TP
 .B PARU_WRAPPER_PROJECTS_DIR
 Path to local development project checkouts (default: \fI~/Projects\fR).

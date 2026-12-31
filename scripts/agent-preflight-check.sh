@@ -58,4 +58,9 @@ else
     echo "Workspace clean."
 fi
 
+if [ "${PARU_WRAPPER_SKIP_RUN_TESTS:-0}" != "1" ]; then
+    echo "[6/6] Running unified test suite (preflight)..."
+    PARU_WRAPPER_IN_PREFLIGHT=1 bash scripts/run-tests.sh --trigger preflight
+fi
+
 echo "==> Pre-flight check PASSED."

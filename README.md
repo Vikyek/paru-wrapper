@@ -1,4 +1,4 @@
-# paru-wrapper (v1.3.0)
+# paru-wrapper (v1.3.1)
 
 [![AUR Package CI/CD](https://github.com/Vikyek/paru-wrapper/actions/workflows/aur-release.yml/badge.svg)](https://github.com/Vikyek/paru-wrapper/actions/workflows/aur-release.yml)
 [![CodeQL](https://github.com/Vikyek/paru-wrapper/actions/workflows/codeql.yml/badge.svg)](https://github.com/Vikyek/paru-wrapper/actions/workflows/codeql.yml)
@@ -75,6 +75,7 @@ Hooks are executed in order of precedence. Higher-priority tiers shadow lower-pr
 | Event | Execution Point | Primary Use Case |
 | :--- | :--- | :--- |
 | `pre-transaction` | Before package downloads or compilations begin | Creating Btrfs pre-snapshots (`10-snapper.sh`), pulling git updates and rebuilding updated installed projects (`25-projects-pull.sh`) |
+| `pre-build` | After AUR metadata lookup, before building AUR targets | Checking installed dependencies of AUR targets for broken libraries via `checkrebuild` (`30-rebuild-check.sh`) |
 | `package-rebuilt` | Immediately after an individual package re-indexes | Unmarking completed jobs in package rebuild queues (`20-anneal.sh`) |
 | `post-transaction` | Right after package manager transaction finishes | Creating matched Btrfs post-snapshots (`10-snapper.sh`) |
 | `deferred-hooks` | Executed after pacman transaction completes | Scanning binaries for broken shared libraries (`30-rebuild-check.sh`) |
@@ -85,7 +86,7 @@ Hooks are executed in order of precedence. Higher-priority tiers shadow lower-pr
 - **`10-snapper.sh`**: Creates synchronized Btrfs pre/post snapshots via `snapper`.
 - **`20-anneal.sh`**: Automatically marks recompiled packages as resolved in the `anneal` rebuild queue.
 - **`25-projects-pull.sh`**: Pulls upstream git fast-forwards for clean local package repos in `$PARU_WRAPPER_PROJECTS_DIR` and automatically rebuilds/installs updated packages that are already installed (when `PARU_WRAPPER_AUTO_UPDATE_INSTALLED` is enabled).
-- **`30-rebuild-check.sh`**: Scans installed packages for broken `.so` shared-library references (`rebuild-check-hook`) and automatically rebuilds flagged packages when `PARU_WRAPPER_AUTO_REBUILD` is enabled.
+- **`30-rebuild-check.sh`**: Checks installed dependencies of AUR build targets with `checkrebuild` during `pre-build`, scans installed packages for broken `.so` shared-library references (`rebuild-check-hook`) after upgrades, and automatically rebuilds flagged packages when `PARU_WRAPPER_AUTO_REBUILD` is enabled.
 - **`35-sysctl-check.sh`**: Re-applies kernel sysctl settings via `systemd-sysctl` after package transactions to catch transient procfs/namespace errors.
 - **`40-paru-completion.sh`**: Rebuilds cached command completions for Bash, Zsh, and Fish (`paru-completion-hook`).
 - **`50-vault-sync.sh`**: Performs background synchronization for private configuration repositories.
@@ -131,7 +132,7 @@ paru-wrapper/
 │   ├── 10-snapper.sh        # Pre/post transaction Btrfs snapshots
 │   ├── 20-anneal.sh         # Automatic rebuild queue unmarking
 │   ├── 25-projects-pull.sh  # Pre-transaction upstream git updates
-│   ├── 30-rebuild-check.sh  # Post-upgrade shared library rebuild detector & auto-rebuilder
+│   ├── 30-rebuild-check.sh  # Pre-build dep & post-upgrade shared library rebuild detector & auto-rebuilder
 │   ├── 35-sysctl-check.sh   # Post-upgrade systemd-sysctl verification
 │   ├── 40-paru-completion.sh# Post-transaction shell completion cache builder
 │   └── 50-vault-sync.sh     # Background configuration synchronization
@@ -139,6 +140,7 @@ paru-wrapper/
 │   └── paru-wrapper.1
 ├── scripts/                 # Maintenance & CI pre-flight verification scripts
 │   ├── agent-preflight-check.sh
+│   ├── run-tests.sh         # Unified test runner (--trigger quick|preflight|ci|all)
 │   └── fnm-makepkg          # Optional fnm-aware makepkg wrapper (see docs/fnm-integration.md)
 ├── install.sh               # Standalone shell installer
 ├── Makefile                 # GNU Make build & installation targets
@@ -348,10 +350,14 @@ Contributions, bug reports, and plugin enhancements are welcome! Please review [
 ### Running Tests
 
 ```bash
-# Run unit tests
+# Run the full unified test suite (syntax, shellcheck, unit tests, pre-flight)
+bash scripts/run-tests.sh --trigger all
+
+# Run quick checks or unit tests only
+bash scripts/run-tests.sh --trigger quick
 make test
 
-# Run pre-flight check
+# Run pre-flight check (also invokes run-tests.sh --trigger preflight)
 bash scripts/agent-preflight-check.sh
 ```
 

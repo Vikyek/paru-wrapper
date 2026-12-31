@@ -419,8 +419,13 @@ exit 0
 """,
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "ripgrep"],
@@ -455,8 +460,13 @@ exit 0
 """,
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "--searchby", "name", "--aur", "ripgrep"],
@@ -498,8 +508,13 @@ exit 0
 """,
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "custom-aur-pkg"],
@@ -828,12 +843,17 @@ class TestParuWrapperRepoSigning(unittest.TestCase):
         self._write_exec("sudo", "#!/usr/bin/env bash\nexit 0\n")
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[LOCALREPO]\nServer = file:///tmp\n")
+
         env = os.environ.copy()
         env["HOME"] = self.home_dir
         env["XDG_CONFIG_HOME"] = self.config_dir
         env["XDG_CACHE_HOME"] = os.path.join(self.tmpdir.name, "cache")
         env["NO_COLOR"] = "1"
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PATH"] = f"{self.bin_dir}:{env.get('PATH', '')}"
 
         res = subprocess.run(
@@ -938,8 +958,13 @@ JSON
         self._write_exec("curl", '#!/usr/bin/env bash\necho \'{"results":[]}\'\n')
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "demo"],
             env=env,
@@ -1018,8 +1043,13 @@ exit 0
         )
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "bad-pkg", "good-pkg"],
             env=env,
@@ -1119,8 +1149,13 @@ echo "sudo:$*" >> "{trace_file}"
         )
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "caelestia-sddm-locklike-git"],
             env=env,
@@ -1207,8 +1242,13 @@ exit 0
         )
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PARU_WRAPPER_PROJECTS_DIR"] = projects_dir
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "local-aria2-git"],
@@ -1319,8 +1359,13 @@ exit 0
         )
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PARU_WRAPPER_SRCDEST"] = srcdest_dir
         env["PARU_WRAPPER_NET_CHECK_CMD"] = "true"
         res = subprocess.run(
@@ -1528,8 +1573,13 @@ exit 0
         """By default PARU_WRAPPER_LOW_PRIORITY wraps paru in systemd-run user scope."""
         trace_file = os.path.join(self.tmpdir.name, "trace.log")
         mock_paru = self._install_priority_mocks(trace_file, systemd_probe_rc=0)
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "ripgrep"],
@@ -1547,8 +1597,13 @@ exit 0
         """When systemd-run --user --scope probe fails, falls back to nice -n 15 ionice -c 3."""
         trace_file = os.path.join(self.tmpdir.name, "trace.log")
         mock_paru = self._install_priority_mocks(trace_file, systemd_probe_rc=1)
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "ripgrep"],
@@ -1580,8 +1635,13 @@ exit 0
                     os.symlink(candidate, os.path.join(restricted_bin, sys_tool))
                     break
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PATH"] = restricted_bin
 
         res = subprocess.run(
@@ -1602,8 +1662,13 @@ exit 0
         """--no-low-priority runs paru directly without throttling and is stripped from forwarded args."""
         trace_file = os.path.join(self.tmpdir.name, "trace.log")
         mock_paru = self._install_priority_mocks(trace_file, systemd_probe_rc=0)
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "--no-low-priority", "-S", "ripgrep"],
@@ -1624,8 +1689,13 @@ exit 0
         """PARU_WRAPPER_LOW_PRIORITY=false disables wrapping; --low-priority re-enables and is stripped."""
         trace_file = os.path.join(self.tmpdir.name, "trace.log")
         mock_paru = self._install_priority_mocks(trace_file, systemd_probe_rc=0)
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PARU_WRAPPER_LOW_PRIORITY"] = "false"
 
         res_off = subprocess.run(
@@ -1701,8 +1771,13 @@ exit 0
         """--dry-run strips --low-priority and --no-low-priority from reported paru commands."""
         trace_file = os.path.join(self.tmpdir.name, "dry.log")
         mock_paru = self._install_priority_mocks(trace_file, systemd_probe_rc=0)
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         for flag in ("--no-low-priority", "--low-priority"):
             res = subprocess.run(
@@ -1979,8 +2054,13 @@ echo "paru:$*" >> "{trace_file}"
 exit 0
 """,
         )
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         # Default (PARU_WRAPPER_CLEANUP_BUILDDEPS=0): preserve rustup, cmake, ghc, custom-makedep
         res_def = subprocess.run(
@@ -2049,8 +2129,13 @@ exit 0
         self._write_exec("pacman", "#!/usr/bin/env bash\nexit 0\n")
         self._write_exec("sudo", '#!/usr/bin/env bash\n"$@"\n')
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         # Start a live background owner process so its PID stays alive during nested paru-wrapper calls
         owner_proc = subprocess.Popen(["sleep", "30"])
@@ -2183,8 +2268,13 @@ exit 0
         self._write_exec("sudo", '#!/usr/bin/env bash\n"$@"\n')
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "pkg-alpha", "pkg-beta"],
             env=env,
@@ -2327,8 +2417,13 @@ exit 0
             f'#!/usr/bin/env bash\n[[ "${{1:-}}" == "-Quq" ]] && exit 0\necho "paru:$*" >> "{trace_file}"\nexit 0\n',
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "shellcheck-git"],
             env=env,
@@ -2451,8 +2546,13 @@ exit 0
         self._write_exec("sudo", '#!/usr/bin/env bash\n"$@"\n')
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "custom-tool-git"],
             env=env,
@@ -2538,8 +2638,13 @@ echo "paru:$*" >> "{trace_file}"
 exit 0
 """,
         )
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "target-aur"],
             env=env,
@@ -2608,8 +2713,13 @@ echo "paru:$*" >> "{trace_file}"
 exit 0
 """,
         )
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["LC_ALL"] = "en_US.UTF-8"
         env["LANG"] = "en_US.UTF-8"
         res = subprocess.run(  # nosec B603
@@ -2668,8 +2778,13 @@ exit 0
         mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
 
         plugin_dir = os.path.join(os.path.dirname(PARU_WRAPPER_PATH), "default-plugins")
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PARU_WRAPPER_PROJECTS_DIR"] = proj_dir
         env["XDG_CONFIG_HOME"] = os.path.join(self.tmpdir.name, "empty-xdg")
         # Run 25-projects-pull.sh directly under set -euo pipefail inside a paru-wrapper transaction
@@ -2769,8 +2884,13 @@ exit 0
             f'#!/usr/bin/env bash\n[[ "${{1:-}}" == "-Quq" ]] && exit 0\necho "paru:$*" >> "{trace_file}"\nexit 0\n',
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "--rebuild", "bpf"],
             env=env,
@@ -2895,8 +3015,13 @@ exit 0
             f'#!/usr/bin/env bash\necho "paru:$*" >> "{trace_file}"\nexit 0\n',
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
 
         # 1. paru -U /abs/path/to/pkg.pkg.tar.zst (even with FORCE_REBUILD=1)
         env_force = dict(env, FORCE_REBUILD="1")
@@ -3147,8 +3272,13 @@ exit 0
             "mock-paru",
             f'#!/usr/bin/env bash\necho "paru:$*" >> "{trace_file}"\nexit 0\n',
         )
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env.pop("NO_COLOR", None)
 
         # 1. Read-only query without --color gets --color=always
@@ -3190,8 +3320,13 @@ exit 0
             "mock-paru",
             '#!/usr/bin/env bash\nexit 1\n',
         )
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PARU_WRAPPER_NET_CHECK_CMD"] = "false"
 
         res = subprocess.run(
@@ -3239,8 +3374,13 @@ exit 0
             f'#!/usr/bin/env bash\ntouch -d "+2 seconds" "{new_pkg}"\nexit 0\n',
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run(
             [PARU_WRAPPER_PATH, "-S", "demo"],
             env=env,
@@ -3314,8 +3454,13 @@ exit 0
             '#!/usr/bin/env bash\n[[ "${1:-}" == "-Quq" ]] && exit 0\nexit 0\n',
         )
 
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         res = subprocess.run([PARU_WRAPPER_PATH, "-Syu"], env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("Pruning stale fallback entry 'stale-tool-git' ('stale-tool' is no longer installed).", res.stderr)
@@ -3362,6 +3507,7 @@ if [[ "${1:-}" == "-Si" ]]; then
     exit 0
 fi
 if [[ "${1:-}" == "-Qq" ]]; then
+    [[ "${2:-}" == *-git ]] && exit 1
     exit 0
 fi
 exit 0
@@ -3377,8 +3523,13 @@ fi
 exit 0
 """,
         )
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n[MKVPKG]\nServer = file:///tmp\n")
+
         env = self._base_env()
         env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env["PARU_WRAPPER_NET_CHECK_CMD"] = "false"
 
         # 1. Failed -S alpha must NOT clear alpha-git
@@ -3462,6 +3613,201 @@ exit 0
         res_bad = subprocess.run([PARU_WRAPPER_PATH, "--clear-fallback"], env=env, capture_output=True, text=True)
         self.assertNotEqual(res_bad.returncode, 0)
         self.assertIn("Usage: paru-wrapper --clear-fallback <pkg>", res_bad.stderr)
+
+    def test_explicit_sync_replaces_installed_git_only_for_official_or_ready(self):
+        """Explicit -S <release> removes <pkg>-git when in official sync repo, not for unbuilt AUR targets."""
+        trace_file = os.path.join(self.tmpdir.name, "sudo_trace.log")
+        self._write_exec(
+            "sudo",
+            f'#!/usr/bin/env bash\necho "sudo:$*" >> "{trace_file}"\nexit 0\n',
+        )
+        self._write_exec(
+            "pacman",
+            """#!/usr/bin/env bash
+if [[ "${1:-}" == "-Si" ]]; then
+    shift
+    for pkg in "$@"; do
+        if [[ "${pkg#*/}" == "officialpkg" ]]; then
+            printf 'Repository      : extra\\nName            : officialpkg\\n'
+        fi
+    done
+    exit 0
+fi
+if [[ "${1:-}" == "-Qq" ]]; then
+    case "${2:-}" in
+        officialpkg-git|aurpkg-git) exit 0 ;;
+        *) exit 1 ;;
+    esac
+fi
+exit 0
+""",
+        )
+        self._write_exec(
+            "curl",
+            '#!/usr/bin/env bash\necho \'{"version":5,"type":"multiinfo","resultcount":1,"results":[{"Name":"aurpkg","PackageBase":"aurpkg","Version":"1.0-1","Depends":[],"MakeDepends":[],"CheckDepends":[]}]}\'\n',
+        )
+        mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\n[[ \"${1:-}\" == \"-Quq\" ]] && exit 0\nexit 0\n")
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+
+        res_off = subprocess.run([PARU_WRAPPER_PATH, "-S", "officialpkg"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_off.returncode, 0, msg=res_off.stderr)
+        with open(trace_file, encoding="utf-8") as f:
+            self.assertIn("pacman -Rdd --noconfirm officialpkg-git", f.read())
+
+        open(trace_file, "w", encoding="utf-8").close()
+        res_aur = subprocess.run([PARU_WRAPPER_PATH, "-S", "aurpkg"], env=env, capture_output=True, text=True)
+        self.assertEqual(res_aur.returncode, 0, msg=res_aur.stderr)
+        with open(trace_file, encoding="utf-8") as f:
+            self.assertNotIn("pacman -Rdd --noconfirm aurpkg-git", f.read())
+
+    def test_skipped_missing_aur_pkgs_summary_without_pending_batch(self):
+        """Missing AUR/local packages emit summary warning even when _pending_batch_files is empty."""
+        self._write_exec("pacman", "#!/usr/bin/env bash\nexit 1\n")
+        self._write_exec(
+            "curl",
+            '#!/usr/bin/env bash\necho \'{"version":5,"type":"multiinfo","resultcount":0,"results":[]}\'\n',
+        )
+        mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\nexit 0\n")
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        res = subprocess.run([PARU_WRAPPER_PATH, "-S", "ghostpkg"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("Skipped 1 package(s) not in AUR and not found in", res.stderr)
+        self.assertIn("ghostpkg", res.stderr)
+
+    def test_report_abandoned_foreign_pkgs_on_sysupgrade(self):
+        """-Syu reports dropped foreign packages not in AUR or local projects, skipping -debug."""
+        os.makedirs(os.path.join(self.projects_dir, "local-only-pkg"), exist_ok=True)
+        self._write_exec(
+            "pacman",
+            """#!/usr/bin/env bash
+if [[ "${1:-}" == "-Qqm" ]]; then
+    printf 'alive-aur\\ndropped-pkg\\ndropped-pkg-debug\\nlocal-only-pkg\\n'
+    exit 0
+fi
+if [[ "${1:-}" == "-Slq" ]]; then
+    exit 0
+fi
+exit 0
+""",
+        )
+        self._write_exec(
+            "curl",
+            '#!/usr/bin/env bash\necho \'{"version":5,"type":"multiinfo","resultcount":1,"results":[{"Name":"alive-aur","PackageBase":"alive-aur","Version":"1.0-1"}]}\'\n',
+        )
+        mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\n[[ \"${1:-}\" == \"-Quq\" ]] && exit 0\nexit 0\n")
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        res = subprocess.run([PARU_WRAPPER_PATH, "-Syu"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("Installed foreign package(s) no longer in AUR", res.stderr)
+        self.assertIn("dropped-pkg", res.stderr)
+        self.assertNotIn("dropped-pkg-debug", res.stderr)
+        self.assertNotIn("local-only-pkg", res.stderr)
+        self.assertNotIn("alive-aur", res.stderr)
+
+    def test_disabled_local_repo_skips_queries_and_updates_gracefully(self):
+        """When PARU_WRAPPER_REPO is commented out in pacman.conf, local repo DB ops are skipped cleanly."""
+        repo_dir = os.path.join(self.tmpdir.name, "disabled_repo")
+        os.makedirs(repo_dir, exist_ok=True)
+        db_path = os.path.join(repo_dir, "DISABLEDREPO.db.tar.gz")
+        with open(db_path, "wb") as f:
+            f.write(b"")
+
+        pacman_conf = os.path.join(self.tmpdir.name, "pacman.conf")
+        with open(pacman_conf, "w", encoding="utf-8") as f:
+            f.write("[options]\n#[DISABLEDREPO]\n#Server = file:///tmp\n")
+
+        conf_dir = os.path.join(self.home_dir, ".config", "paru-wrapper")
+        os.makedirs(conf_dir, exist_ok=True)
+        with open(os.path.join(conf_dir, "paru-wrapper.conf"), "w", encoding="utf-8") as f:
+            f.write(
+                'PARU_WRAPPER_REPO="DISABLEDREPO"\n'
+                f'PARU_WRAPPER_REPO_DB="{db_path}"\n'
+                f'PARU_WRAPPER_PROJECTS_DIR="{self.projects_dir}"\n'
+            )
+
+        trace_file = os.path.join(self.tmpdir.name, "pacman_sl_trace.log")
+        self._write_exec(
+            "pacman",
+            f"""#!/usr/bin/env bash
+if [[ "${{1:-}}" == "-Sl" ]]; then
+    echo "pacman:$*" >> "{trace_file}"
+    echo 'error: repository "DISABLEDREPO" was not found.' >&2
+    exit 1
+fi
+exit 0
+""",
+        )
+        mock_paru = self._write_exec("mock-paru", "#!/usr/bin/env bash\n[[ \"${1:-}\" == \"-Quq\" ]] && exit 0\nexit 0\n")
+
+        env = self._base_env()
+        env["PARU_BIN"] = mock_paru
+        env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
+        res = subprocess.run([PARU_WRAPPER_PATH, "-Sy"], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("Local repository 'DISABLEDREPO' is disabled", res.stderr)
+        self.assertNotIn('error: repository "DISABLEDREPO" was not found.', res.stderr)
+        self.assertFalse(os.path.exists(trace_file))
+
+    def test_rebuild_check_plugin_parses_first_column_and_prebuild_deps(self):
+        """30-rebuild-check.sh uses awk $1 on checkrebuild output and pre-build checks AUR target deps."""
+        plugin_path = os.path.join(os.path.dirname(PARU_WRAPPER_PATH), "default-plugins", "30-rebuild-check.sh")
+        self._write_exec("rebuild-check", "#!/usr/bin/env bash\nexit 0\n")
+        self._write_exec("sudo", "#!/usr/bin/env bash\nexit 0\n")
+        self._write_exec(
+            "checkrebuild",
+            "#!/usr/bin/env bash\nprintf 'broken-dep\\tMKVPKG\\nbroken-other\\tAUR\\n'\n",
+        )
+        self._write_exec(
+            "pacman",
+            """#!/usr/bin/env bash
+if [[ "${1:-}" == "-Qq" ]]; then
+    shift
+    for p in "$@"; do
+        [[ "$p" == "broken-dep" ]] && echo "$p"
+    done
+    exit 0
+fi
+if [[ "${1:-}" == "-Qi" ]]; then
+    exit 1
+fi
+exit 0
+""",
+        )
+        fake_pw_dir = os.path.join(self.tmpdir.name, "fake_pw")
+        os.makedirs(os.path.join(fake_pw_dir, "default-plugins"), exist_ok=True)
+        fake_pw_bin = os.path.join(fake_pw_dir, "paru-wrapper")
+        pw_trace = os.path.join(self.tmpdir.name, "pw_rebuild_trace.log")
+        with open(fake_pw_bin, "w", encoding="utf-8") as f:
+            f.write(f'#!/usr/bin/env bash\necho "pw:$*" >> "{pw_trace}"\nexit 0\n')
+        os.chmod(fake_pw_bin, 0o755)
+        fake_plugin = os.path.join(fake_pw_dir, "default-plugins", "30-rebuild-check.sh")
+        shutil.copyfile(plugin_path, fake_plugin)
+
+        env = self._base_env()
+        script = f"""
+set -euo pipefail
+msg_info() {{ echo "INFO: $*" >&2; }}
+msg_warn() {{ echo "WARN: $*" >&2; }}
+_is_truthy() {{ [[ "${{1:-}}" =~ ^(1|true|TRUE|yes|YES|on|ON)$ ]]; }}
+declare -A _aur_makedepends_cache=([target-aur]="broken-dep healthy-dep")
+source "{fake_plugin}"
+plugin_hook pre-build target-aur
+plugin_hook deferred-hooks target-aur
+"""
+        res = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        with open(pw_trace, encoding="utf-8") as f:
+            calls = f.read().splitlines()
+        self.assertEqual(calls[0], "pw:-S --noconfirm broken-dep")
+        self.assertEqual(calls[1], "pw:-S --noconfirm broken-dep broken-other")
+        self.assertNotIn("MKVPKG", calls[1])
+        self.assertNotIn("AUR", calls[1])
 
 
 if __name__ == "__main__":

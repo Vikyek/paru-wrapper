@@ -79,7 +79,7 @@ fi
 
 # Intercept wrapper-specific version query
 if [[ "${1:-}" == "--wrapper-version" ]]; then
-    echo "paru-wrapper 1.3.0"
+    echo "paru-wrapper 1.3.1"
     exit 0
 fi
 
@@ -757,6 +757,43 @@ _is_official_noncustom_pkg() {
     return 1
 }
 
+declare -g _custom_repo_skip_warned=0
+
+# Return 0 if PARU_WRAPPER_REPO is enabled in pacman.conf and accessible.
+_is_custom_repo_available() {
+    [[ -n "${PARU_WRAPPER_REPO:-}" ]] || return 1
+    local pacman_conf="${PARU_WRAPPER_PACMAN_CONF:-/etc/pacman.conf}"
+    local repo_enabled=1
+    if command -v pacman-conf >/dev/null 2>&1; then
+        if pacman-conf --config "$pacman_conf" --repo-list 2>/dev/null | grep -Fxq "$PARU_WRAPPER_REPO"; then
+            repo_enabled=0
+        fi
+    elif [[ -r "$pacman_conf" ]]; then
+        if awk '/^[[:space:]]*\[[^]]+\]/ { sub(/^[[:space:]]*\[/, ""); sub(/\].*$/, ""); if ($0 != "options") print $0 }' "$pacman_conf" 2>/dev/null | grep -Fxq "$PARU_WRAPPER_REPO"; then
+            repo_enabled=0
+        fi
+    fi
+
+    local repo_accessible=0
+    if [[ -n "${PARU_WRAPPER_REPO_DB:-}" ]]; then
+        local repo_dir
+        repo_dir=$(dirname "$PARU_WRAPPER_REPO_DB")
+        if [[ ! -e "$PARU_WRAPPER_REPO_DB" && ! -d "$repo_dir" ]]; then
+            repo_accessible=1
+        fi
+    fi
+
+    if [[ "$repo_enabled" -eq 0 && "$repo_accessible" -eq 0 ]]; then
+        return 0
+    fi
+
+    if [[ "${_custom_repo_skip_warned:-0}" -eq 0 ]]; then
+        _custom_repo_skip_warned=1
+        msg_warn "Local repository '$PARU_WRAPPER_REPO' is disabled in $pacman_conf or unavailable; skipping local repo DB queries and updates."
+    fi
+    return 1
+}
+
 _resolve_git_pkg_commit() {
     local pkg_name="$1"
     local pkg_dir="$2"
@@ -842,6 +879,34 @@ _clear_git_fallback() {
 
 _remove_git_fallback() {
     _clear_git_fallback "$1" git || true
+}
+
+# Remove installed <pkg>-git when explicitly installing its stable counterpart,
+# only when <pkg> is in an official sync repo or already built/ready.
+_replace_installed_git_targets() {
+    [[ "${DRY_RUN:-false}" != true ]] || return 0
+    [[ "${is_upgrade_op:-false}" != true && "${is_system_upgrade:-false}" != true ]] || return 0
+    local ready_only=0
+    if [[ "${1:-}" == "--ready" ]]; then
+        ready_only=1
+        shift
+    fi
+    local -a check_targets=("$@")
+    if [[ "$ready_only" -eq 0 && ${#check_targets[@]} -eq 0 ]]; then
+        check_targets=("${non_passthrough_targets[@]}")
+    fi
+    [[ ${#check_targets[@]} -gt 0 ]] || return 0
+    local _rt_target _rt_name
+    for _rt_target in "${check_targets[@]}"; do
+        _rt_name="${_rt_target#*/}"
+        [[ "$_rt_name" == *-git ]] && continue
+        if pacman -Qq "${_rt_name}-git" >/dev/null 2>&1; then
+            if [[ "$ready_only" -eq 1 ]] || _is_official_noncustom_pkg "$_rt_target"; then
+                msg_info "Replacing installed '${_rt_name}-git' with '$_rt_name'..."
+                sudo pacman -Rdd --noconfirm "${_rt_name}-git" || true
+            fi
+        fi
+    done
 }
 
 _clear_explicit_sync_fallbacks() {
@@ -1577,11 +1642,11 @@ _extract_missing_build_dep() {
     while IFS= read -r line; do
         dep=""
         clean_line=$(printf '%s' "$line" | sed -E $'s/\x1B(\\[[0-9;?]*[[:alpha:]]|\\([AB012])//g' | tr -d '\r')
-        if [[ "$clean_line" =~ Package[[:space:]]+$sq([^$sq]+)$sq[[:space:]]+not[[:space:]]+found ]]; then
+        if [[ "$clean_line" =~ Package[[:space:]]+${sq}([^${sq}]+)${sq}[[:space:]]+not[[:space:]]+found ]]; then
             dep="${BASH_REMATCH[1]}"
         elif [[ "$clean_line" =~ Could[[:space:]]+(NOT|not)[[:space:]]+find[[:space:]]+([A-Za-z0-9_\-]+) ]]; then
             dep="${BASH_REMATCH[2]}"
-        elif [[ "$clean_line" =~ Dependency[[:space:]]+\"([^\"]+)\"[[:space:]]+not[[:space:]]+found ]] || [[ "$clean_line" =~ Dependency[[:space:]]+$sq([^$sq]+)$sq[[:space:]]+not[[:space:]]+found ]]; then
+        elif [[ "$clean_line" =~ Dependency[[:space:]]+\"([^\"]+)\"[[:space:]]+not[[:space:]]+found ]] || [[ "$clean_line" =~ Dependency[[:space:]]+${sq}([^${sq}]+)${sq}[[:space:]]+not[[:space:]]+found ]]; then
             dep="${BASH_REMATCH[1]}"
         fi
         if [[ -n "$dep" ]]; then
@@ -2000,7 +2065,7 @@ arch=('any')
 license=('GPL')
 EOF
         (cd "$DUMMY_DIR" || exit 1; makepkg -s --noconfirm >/dev/null 2>&1 || true)
-        local init_sign_flags=()
+        init_sign_flags=()
         if init_gpg_key=$(get_makepkg_gpgkey 2>/dev/null) && [[ -n "$init_gpg_key" ]]; then
             init_sign_flags=(-s -k "$init_gpg_key")
         fi
@@ -2415,7 +2480,7 @@ if [ "$is_transaction" = true ]; then
         fi
 
         # Automatically update custom repository database with any packages built during the wrapper run
-        if [ -n "$PARU_WRAPPER_REPO" ] && [ -f "$start_marker" ]; then
+        if [ -n "$PARU_WRAPPER_REPO" ] && [ -f "$start_marker" ] && _is_custom_repo_available; then
             REPO_DIR=$(dirname "$PARU_WRAPPER_REPO_DB")
             mapfile -t new_pkgs < <(find "$REPO_DIR" -name "*.pkg.tar.zst" -newer "$start_marker" 2>/dev/null || true)
             if [ ${#new_pkgs[@]} -gt 0 ]; then
@@ -2464,7 +2529,7 @@ if [ "$is_transaction" = true ]; then
     dispatch_plugin_hooks pre-transaction
 
     # Prune outdated unmodified packages from custom repo using helper script to trigger upgrades from AUR
-    if [ -n "$PARU_WRAPPER_REPO" ]; then
+    if [ -n "$PARU_WRAPPER_REPO" ] && _is_custom_repo_available; then
         export PARU_WRAPPER_REPO PARU_WRAPPER_REPO_DB PARU_WRAPPER_PROJECTS_DIR PARU_WRAPPER_AUTO_UPDATE_INSTALLED
         aur_updater=()
         if [ -x "/usr/bin/update_mkvpkg_aur.py" ]; then
@@ -2500,7 +2565,7 @@ if [ "$is_transaction" = true ]; then
     # If --rebuild or --redownload is requested, purge stale prebuilt binaries from local repo
     if [ "$is_rebuild_cmd" = true ] && [ ${#targets[@]} -gt 0 ]; then
         export FORCE_REBUILD=1
-        if [ -n "${PARU_WRAPPER_REPO_DB:-}" ]; then
+        if [ -n "${PARU_WRAPPER_REPO_DB:-}" ] && _is_custom_repo_available; then
             REPO_DIR=$(dirname "$PARU_WRAPPER_REPO_DB")
             for pkg in "${targets[@]}"; do
                 if _is_passthrough_target "$pkg"; then
@@ -2564,11 +2629,14 @@ if [ "$is_transaction" = true ]; then
     done
     if [[ ${#unofficial_targets[@]} -gt 0 ]]; then
         fetch_aur_metadata_batch "${unofficial_targets[@]}"
+        dispatch_plugin_hooks pre-build "${unofficial_targets[@]}"
     fi
 
     # Filter targets and rebuild local packages
     filtered_targets=()
     force_rebuild_failures=()
+    skipped_missing_aur_pkgs=()
+    aur_rpc_failed_targets=()
     _pending_batch_pkgs=()
     _pending_batch_files=()
     declare -A _seen_batch_pkgs=()
@@ -2660,7 +2728,7 @@ if [ "$is_transaction" = true ]; then
                 filtered_targets+=("$pkg")
             elif [ "$in_aur" -eq 0 ] && [[ "${_aur_rpc_failed_pkgs["$pkg_name"]:-0}" -eq 1 ]] && [ ! -f "${PARU_WRAPPER_PROJECTS_DIR}/${pkg_name}/PKGBUILD" ]; then
                 # AUR RPC lookup failed (DNS/network error): never misclassify as "not in the AUR"
-                msg_warn "AUR RPC lookup failed for '$pkg'; avoiding false 'not in AUR' classification and passing through to paru."
+                aur_rpc_failed_targets+=("$pkg")
                 filtered_targets+=("$pkg")
             elif [ "$in_aur" -eq 0 ]; then
                 # Local package not in AUR: rebuild from PROJECTS_DIR if available
@@ -2758,8 +2826,13 @@ if [ "$is_transaction" = true ]; then
         fi
     done
 
+    if [ ${#aur_rpc_failed_targets[@]} -gt 0 ]; then
+        msg_warn "AUR RPC lookup failed for ${#aur_rpc_failed_targets[@]} package(s) (avoiding false 'not in AUR' classification, passing through to paru): ${aur_rpc_failed_targets[*]}"
+    fi
+
     # Install all batched FORCE_REBUILD packages in one pacman -U transaction
     if [ ${#_pending_batch_files[@]} -gt 0 ]; then
+        _replace_installed_git_targets --ready "${_pending_batch_pkgs[@]}"
         msg_info "Installing ${#_pending_batch_files[@]} rebuilt package(s) in a single batched transaction..."
         if sudo pacman -U --noconfirm -- "${_pending_batch_files[@]}"; then
             for _bp in "${_pending_batch_pkgs[@]}"; do
@@ -2782,13 +2855,14 @@ if [ "$is_transaction" = true ]; then
                 fi
             done
         fi
-        if [ ${#skipped_missing_aur_pkgs[@]} -gt 0 ]; then
-            msg_warn "Skipped ${#skipped_missing_aur_pkgs[@]} package(s) not in AUR and not found in ${PARU_WRAPPER_PROJECTS_DIR}: ${skipped_missing_aur_pkgs[*]}"
-        fi
         if [ ${#_batch_cleanup_dirs[@]} -gt 0 ]; then
             rm -rf "${_batch_cleanup_dirs[@]}" 2>/dev/null || true
             _batch_cleanup_dirs=()
         fi
+    fi
+
+    if [ ${#skipped_missing_aur_pkgs[@]} -gt 0 ]; then
+        msg_warn "Skipped ${#skipped_missing_aur_pkgs[@]} package(s) not in AUR and not found in ${PARU_WRAPPER_PROJECTS_DIR}: ${skipped_missing_aur_pkgs[*]}"
     fi
 
     # Check recorded -git fallbacks for newer upstream commits on update or rebuild runs
@@ -2797,17 +2871,7 @@ if [ "$is_transaction" = true ]; then
     fi
 
     # Replace installed *-git package when explicitly installing its stable counterpart
-    if [ "${DRY_RUN:-false}" != true ] && [ "${is_upgrade_op:-false}" != true ] && [ "${is_system_upgrade:-false}" != true ] && [ ${#non_passthrough_targets[@]} -gt 0 ]; then
-        local _rt_target _rt_name
-        for _rt_target in "${non_passthrough_targets[@]}"; do
-            _rt_name="${_rt_target#*/}"
-            [[ "$_rt_name" == *-git ]] && continue
-            if pacman -Qq "${_rt_name}-git" >/dev/null 2>&1; then
-                msg_info "Replacing installed '${_rt_name}-git' with '$_rt_name'..."
-                sudo pacman -Rdd --noconfirm "${_rt_name}-git" || true
-            fi
-        done
-    fi
+    _replace_installed_git_targets
 
     # Update command-line arguments to exclude filtered-out local packages
     set -- "${other_args[@]}" "${filtered_targets[@]}"
@@ -2910,15 +2974,23 @@ if [ "$is_transaction" = true ]; then
         fi
 
         orphans_to_remove=()
+        preserved_needed_orphans=()
+        preserved_builddep_orphans=()
         for orphan in $orphans; do
             if [[ "${new_deps_map[$orphan]+isset}" ]]; then
-                msg_info "Preserving orphan package '$orphan' (will be needed by incoming updates or targets)."
+                preserved_needed_orphans+=("$orphan")
             elif [[ "${build_deps_preserve_map[$orphan]+isset}" ]]; then
-                msg_info "Preserving build-dep/toolchain '$orphan' (pass --cleanup-builddeps or PARU_WRAPPER_CLEANUP_BUILDDEPS=1 to remove)."
+                preserved_builddep_orphans+=("$orphan")
             else
                 orphans_to_remove+=("$orphan")
             fi
         done
+        if [[ ${#preserved_needed_orphans[@]} -gt 0 ]]; then
+            msg_info "Preserving ${#preserved_needed_orphans[@]} orphan package(s) needed by incoming updates or targets: ${preserved_needed_orphans[*]}"
+        fi
+        if [[ ${#preserved_builddep_orphans[@]} -gt 0 ]]; then
+            msg_info "Preserving ${#preserved_builddep_orphans[@]} build-dep/toolchain orphan(s) (pass --cleanup-builddeps or PARU_WRAPPER_CLEANUP_BUILDDEPS=1 to remove): ${preserved_builddep_orphans[*]}"
+        fi
         
         # 5. Clean the remaining orphans
         if [[ ${#orphans_to_remove[@]} -gt 0 ]]; then
@@ -2938,7 +3010,7 @@ fi
 
 # 6. Execute the real paru command
 purge_broken_clones
-if [ -n "${PARU_WRAPPER_REPO_DB:-}" ] && [ "$DRY_RUN" != true ]; then
+if [ -n "${PARU_WRAPPER_REPO_DB:-}" ] && [ "$DRY_RUN" != true ] && _is_custom_repo_available; then
     ensure_repo_lock_clear "$PARU_WRAPPER_REPO_DB" || true
 fi
 _final_paru_args=()
