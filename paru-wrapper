@@ -851,8 +851,10 @@ _clear_explicit_sync_fallbacks() {
     local _t _tname
     for _t in "${non_passthrough_targets[@]}"; do
         _tname="${_t#*/}"
-        if _clear_git_fallback "$_tname" release; then
-            msg_info "Cleared git fallback entry for '$_tname' after explicit release install."
+        if pacman -Qq "$_tname" >/dev/null 2>&1 && ! pacman -Qq "${_tname}-git" >/dev/null 2>&1; then
+            if _clear_git_fallback "$_tname" release; then
+                msg_info "Cleared git fallback entry for '$_tname' after explicit release install."
+            fi
         fi
     done
 }
@@ -2767,6 +2769,19 @@ if [ "$is_transaction" = true ]; then
     # Check recorded -git fallbacks for newer upstream commits on update or rebuild runs
     if [ "$is_upgrade_op" = false ] && { [ "$is_system_upgrade" = true ] || [ "${FORCE_REBUILD:-0}" = "1" ]; }; then
         _process_git_fallbacks_retry "${non_passthrough_targets[@]}"
+    fi
+
+    # Replace installed *-git package when explicitly installing its stable counterpart
+    if [ "${DRY_RUN:-false}" != true ] && [ "${is_upgrade_op:-false}" != true ] && [ "${is_system_upgrade:-false}" != true ] && [ ${#non_passthrough_targets[@]} -gt 0 ]; then
+        local _rt_target _rt_name
+        for _rt_target in "${non_passthrough_targets[@]}"; do
+            _rt_name="${_rt_target#*/}"
+            [[ "$_rt_name" == *-git ]] && continue
+            if pacman -Qq "${_rt_name}-git" >/dev/null 2>&1; then
+                msg_info "Replacing installed '${_rt_name}-git' with '$_rt_name'..."
+                sudo pacman -Rdd --noconfirm "${_rt_name}-git" || true
+            fi
+        done
     fi
 
     # Update command-line arguments to exclude filtered-out local packages
