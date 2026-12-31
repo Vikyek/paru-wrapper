@@ -36,6 +36,17 @@ plugin_hook() {
                             sudo /usr/bin/rebuild-check || true
                         fi
                     fi
+
+                    if _is_truthy "${PARU_WRAPPER_AUTO_REBUILD:-1}" && command -v checkrebuild >/dev/null 2>&1; then
+                        local -a _rebuild_pkgs=()
+                        mapfile -t _rebuild_pkgs < <(checkrebuild 2>/dev/null | awk 'NF {print $NF}' | sort -u)
+                        if [ "${#_rebuild_pkgs[@]}" -gt 0 ]; then
+                            msg_info "[rebuild-check] Auto-rebuilding ${#_rebuild_pkgs[@]} package(s): ${_rebuild_pkgs[*]}"
+                            REBUILD_CHECK_ACTIVE=1 PARU_WRAPPER_AUTO_REBUILD=0 FORCE_REBUILD=1 \
+                                "${BASH_SOURCE[0]%/*}/../paru-wrapper" -S --noconfirm "${_rebuild_pkgs[@]}" || \
+                                msg_warn "[rebuild-check] Auto-rebuild encountered errors for: ${_rebuild_pkgs[*]}"
+                        fi
+                    fi
                 fi
             fi
             ;;

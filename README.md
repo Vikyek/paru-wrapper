@@ -85,7 +85,8 @@ Hooks are executed in order of precedence. Higher-priority tiers shadow lower-pr
 - **`10-snapper.sh`**: Creates synchronized Btrfs pre/post snapshots via `snapper`.
 - **`20-anneal.sh`**: Automatically marks recompiled packages as resolved in the `anneal` rebuild queue.
 - **`25-projects-pull.sh`**: Pulls upstream git fast-forwards for clean local package repos in `$PARU_WRAPPER_PROJECTS_DIR` and automatically rebuilds/installs updated packages that are already installed (when `PARU_WRAPPER_AUTO_UPDATE_INSTALLED` is enabled).
-- **`30-rebuild-check.sh`**: Scans installed packages for broken `.so` shared-library references (`rebuild-check-hook`).
+- **`30-rebuild-check.sh`**: Scans installed packages for broken `.so` shared-library references (`rebuild-check-hook`) and automatically rebuilds flagged packages when `PARU_WRAPPER_AUTO_REBUILD` is enabled.
+- **`35-sysctl-check.sh`**: Re-applies kernel sysctl settings via `systemd-sysctl` after package transactions to catch transient procfs/namespace errors.
 - **`40-paru-completion.sh`**: Rebuilds cached command completions for Bash, Zsh, and Fish (`paru-completion-hook`).
 - **`50-vault-sync.sh`**: Performs background synchronization for private configuration repositories.
 
@@ -130,7 +131,8 @@ paru-wrapper/
 │   ├── 10-snapper.sh        # Pre/post transaction Btrfs snapshots
 │   ├── 20-anneal.sh         # Automatic rebuild queue unmarking
 │   ├── 25-projects-pull.sh  # Pre-transaction upstream git updates
-│   ├── 30-rebuild-check.sh  # Post-upgrade shared library rebuild detector
+│   ├── 30-rebuild-check.sh  # Post-upgrade shared library rebuild detector & auto-rebuilder
+│   ├── 35-sysctl-check.sh   # Post-upgrade systemd-sysctl verification
 │   ├── 40-paru-completion.sh# Post-transaction shell completion cache builder
 │   └── 50-vault-sync.sh     # Background configuration synchronization
 ├── man1/                    # Manual page documentation (man 1 paru-wrapper)
@@ -164,7 +166,8 @@ paru-wrapper/
 
 - `snapper` – Automatic Btrfs snapshots (`10-snapper.sh`)
 - `anneal` – Automatic rebuild queue unmarking (`20-anneal.sh`)
-- `rebuild-check` – Broken shared library detection (`30-rebuild-check.sh`)
+- `rebuild-check` – Broken shared library detection & auto-rebuild (`30-rebuild-check.sh`)
+- `sysctl-check` – Post-transaction `systemd-sysctl` verification (`35-sysctl-check.sh`)
 - `paru-completion-hook` – Shell tab-completion caching (`40-paru-completion.sh`)
 
 ---
@@ -177,6 +180,7 @@ paru-wrapper/
 | `PARU_WRAPPER_REPO_DIR` | `""` | Directory containing the custom repository `.db` file. |
 | `PARU_WRAPPER_PROJECTS_DIR` | `~/Projects` | Root path to local development project source checkouts. |
 | `PARU_WRAPPER_AUTO_UPDATE_INSTALLED` | `1` | Automatically upgrades local custom repository packages when a newer AUR version is found and rebuilds/installs updated installed projects in `$PARU_WRAPPER_PROJECTS_DIR`. Set to `0`/`false` to disable. |
+| `PARU_WRAPPER_AUTO_REBUILD` | `1` | Automatically rebuilds packages flagged by `checkrebuild` after `rebuild-check` runs. Set to `0`/`false` to disable. |
 | `PARU_WRAPPER_LOW_PRIORITY` | `true` | Runs `paru` and `makepkg` builds with reduced CPU/I/O priority (`systemd-run --user --scope` with `CPUWeight=20`, `IOWeight=20`, `nice -n 15`, `ionice -c 3`, falling back to `nice`/`ionice`). Override per invocation with `--low-priority` or `--no-low-priority`. |
 | `PARU_WRAPPER_CLEANUP_BUILDDEPS` | `0` | When `0` (default), orphan cleanup preserves common build-deps/toolchains (such as `rustup`, `cmake`, `meson`, `ninja`, `go`, `ghc`) and `makedepends` of explicit/`FORCE_REBUILD` targets. Set to `1` (or pass `--cleanup-builddeps`) to prune them as orphans. |
 | `PARU_WRAPPER_BATCH_INSTALL` | `1` | When `1` (default), `FORCE_REBUILD` AUR builds run `makepkg -Csf --noconfirm` and install all built packages in one batched `pacman -U` transaction (disable with `--no-batch`). |

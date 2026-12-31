@@ -84,7 +84,10 @@ Automatically unmarks packages from the rebuild queue upon recompilation (requir
 Fetches fast-forward updates for clean git repositories residing in \fIPARU_WRAPPER_PROJECTS_DIR\fR and rebuilds/installs updated packages that are already installed.
 .TP
 .B 30-rebuild-check.sh
-Analyzes installed packages for broken shared library bindings after system updates (requires \fBrebuild-check-hook\fR).
+Analyzes installed packages for broken shared library bindings after system updates (requires \fBrebuild-check-hook\fR) and automatically rebuilds flagged packages when \fBPARU_WRAPPER_AUTO_REBUILD\fR is enabled.
+.TP
+.B 35-sysctl-check.sh
+Re-applies kernel sysctl settings via \fBsystemd-sysctl\fR after package transactions to catch transient procfs errors.
 .TP
 .B 40-paru-completion.sh
 Regenerates shell tab completion cache files (requires \fBparu-completion-hook\fR).
@@ -92,6 +95,9 @@ Regenerates shell tab completion cache files (requires \fBparu-completion-hook\f
 .B 50-vault-sync.sh
 Background configuration vault synchronization.
 .SH ENVIRONMENT VARIABLES
+.TP
+.B PARU_WRAPPER_AUTO_REBUILD
+When enabled (default: \fI1\fR), automatically rebuilds packages flagged by \fBcheckrebuild\fR after \fBrebuild-check\fR runs. Set to \fI0\fR or \fIfalse\fR to disable.
 .TP
 .B PARU_WRAPPER_AUTO_UPDATE_INSTALLED
 When enabled (default), automatically upgrades local custom repository packages when a newer version is discovered in the AUR, and rebuilds/installs updated installed projects in \fIPARU_WRAPPER_PROJECTS_DIR\fR.

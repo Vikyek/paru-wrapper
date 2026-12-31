@@ -47,7 +47,8 @@ Modular Plugins:
       10-snapper.sh         Pre/post btrfs snapshots (requires snapper)
       20-anneal.sh          Rebuild queue unmarking (requires anneal)
       25-projects-pull.sh   Pre-transaction git pull and auto-install for Projects packages
-      30-rebuild-check.sh   Post-upgrade rebuild detection (rebuild-check-hook)
+      30-rebuild-check.sh   Post-upgrade rebuild detection & auto-rebuild (rebuild-check-hook)
+      35-sysctl-check.sh    Post-upgrade systemd-sysctl verification
       40-paru-completion.sh Shell completion cache updates (paru-completion-hook)
       50-vault-sync.sh      Background private config sync pass
 
@@ -56,6 +57,7 @@ Environment Variables:
     PARU_WRAPPER_REPO_DIR                   Directory containing custom repository .db
     PARU_WRAPPER_PROJECTS_DIR               Root path to local package projects (~/Projects)
     PARU_WRAPPER_AUTO_UPDATE_INSTALLED      Auto-upgrade AUR repo and updated Projects packages (default: true)
+    PARU_WRAPPER_AUTO_REBUILD               Auto-rebuild packages flagged by rebuild-check (default: 1)
     PARU_WRAPPER_LOW_PRIORITY               Run paru/makepkg with low CPU/IO priority (default: true)
     PARU_WRAPPER_CLEANUP_BUILDDEPS          Remove build-dep/toolchain orphans when set to 1 (default: 0)
     PARU_WRAPPER_BATCH_INSTALL              Batch FORCE_REBUILD installs into one pacman -U call (default: 1)
