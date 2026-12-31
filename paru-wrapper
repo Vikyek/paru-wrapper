@@ -859,6 +859,28 @@ _clear_explicit_sync_fallbacks() {
     done
 }
 
+_report_abandoned_foreign_pkgs() {
+    local -a foreign_pkgs=()
+    mapfile -t foreign_pkgs < <(pacman -Qqm 2>/dev/null || true)
+    [[ ${#foreign_pkgs[@]} -gt 0 ]] || return 0
+
+    fetch_aur_metadata_batch "${foreign_pkgs[@]}"
+    [[ "${_aur_rpc_failed:-0}" -eq 0 ]] || return 0
+
+    local -a dropped_pkgs=()
+    local fp
+    for fp in "${foreign_pkgs[@]}"; do
+        [[ "$fp" == *-debug ]] && continue
+        if [[ -z "${_aur_pkgs_cache["$fp"]+x}" ]] && [[ ! -d "${PARU_WRAPPER_PROJECTS_DIR:-$HOME/Projects}/$fp" ]]; then
+            dropped_pkgs+=("$fp")
+        fi
+    done
+
+    if [[ ${#dropped_pkgs[@]} -gt 0 ]]; then
+        msg_warn "Installed foreign package(s) no longer in AUR (dropped/archived, no local source in ${PARU_WRAPPER_PROJECTS_DIR:-$HOME/Projects}): ${dropped_pkgs[*]}"
+    fi
+}
+
 _build_and_install_release_aur_pkg() {
     local release_pkg="$1"
     local clone_name="${_aur_pkgbase_cache["$release_pkg"]:-$release_pkg}"
@@ -2971,6 +2993,9 @@ fi
 if [ "${exit_code:-0}" -eq 0 ]; then
     if [ "$is_transaction" = true ]; then
         _clear_explicit_sync_fallbacks
+        if [ "${is_system_upgrade:-false}" = true ] && [ "${DRY_RUN:-false}" != true ]; then
+            _report_abandoned_foreign_pkgs
+        fi
     elif [ "${is_remove_op:-false}" = true ] && [ "${DRY_RUN:-false}" != true ] && [ ${#remove_targets[@]} -gt 0 ]; then
         for _rt in "${remove_targets[@]}"; do
             _rt_name="${_rt#*/}"
