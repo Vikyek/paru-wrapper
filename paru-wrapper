@@ -2200,7 +2200,7 @@ _with_default_color_args() {
     local -n _out_args="$1"
     shift
     _out_args=()
-    if [[ -n "${NO_COLOR:-}" ]] || _has_color_flag "$@"; then
+    if [[ ! -t 1 ]] || [[ -n "${NO_COLOR:-}" ]] || _has_color_flag "$@"; then
         _out_args=("$@")
         return 0
     fi

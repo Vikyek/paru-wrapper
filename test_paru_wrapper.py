@@ -3266,7 +3266,8 @@ exit 0
             self.assertEqual(f.read().strip(), "2")
 
     def test_default_color_always_and_explicit_color_preserved(self):
-        """Default invocations inject --color=always while explicit --color and NO_COLOR are respected."""
+        """TTY invocations inject --color=always; non-TTY, explicit --color, and NO_COLOR are respected."""
+        import pty
         trace_file = os.path.join(self.tmpdir.name, "color_trace.log")
         mock_paru = self._write_exec(
             "mock-paru",
@@ -3281,7 +3282,7 @@ exit 0
         env["PARU_WRAPPER_PACMAN_CONF"] = pacman_conf
         env.pop("NO_COLOR", None)
 
-        # 1. Read-only query without --color gets --color=always
+        # 1. Non-TTY read-only query without --color does not inject --color=always
         res = subprocess.run([PARU_WRAPPER_PATH, "-Si", "bash"], env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
@@ -3297,20 +3298,35 @@ exit 0
         res = subprocess.run([PARU_WRAPPER_PATH, "--color", "always", "-Sua"], env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
-        # 5. NO_COLOR suppresses default --color=always injection
+        # 5. NO_COLOR suppresses default --color=always injection even on a TTY
         env_no_color = dict(env)
         env_no_color["NO_COLOR"] = "1"
-        res = subprocess.run([PARU_WRAPPER_PATH, "-Si", "bash"], env=env_no_color, capture_output=True, text=True)
-        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        master_fd, slave_fd = pty.openpty()
+        try:
+            res = subprocess.run([PARU_WRAPPER_PATH, "-Si", "bash"], env=env_no_color, stdout=slave_fd, stderr=slave_fd)
+            self.assertEqual(res.returncode, 0)
+        finally:
+            os.close(slave_fd)
+            os.close(master_fd)
+
+        # 6. TTY read-only query without --color injects --color=always
+        master_fd, slave_fd = pty.openpty()
+        try:
+            res = subprocess.run([PARU_WRAPPER_PATH, "-Si", "bash"], env=env, stdout=slave_fd, stderr=slave_fd)
+            self.assertEqual(res.returncode, 0)
+        finally:
+            os.close(slave_fd)
+            os.close(master_fd)
 
         with open(trace_file, encoding="utf-8") as f:
             lines = [ln.strip() for ln in f if ln.strip()]
 
-        self.assertEqual(lines[0], "paru:-Si bash --color=always")
+        self.assertEqual(lines[0], "paru:-Si bash")
         self.assertEqual(lines[1], "paru:--color never -Qua")
         self.assertEqual(lines[2], "paru:--color=auto -Qua")
         self.assertIn("paru:--pacman /usr/bin/pacman-wrapper --color always -Sua", lines)
-        self.assertEqual(lines[-1], "paru:-Si bash")
+        self.assertEqual(lines[-2], "paru:-Si bash")
+        self.assertEqual(lines[-1], "paru:-Si bash --color=always")
 
     def test_readonly_query_fast_path_skips_clone_purge_and_retries(self):
         """Read-only -Qua queries bypass clone cache pruning and exit-1 retry/network-wait loops."""
